@@ -3,12 +3,15 @@
 import logging
 import math
 import sys
+from pathlib import Path
 
 import pytest
 
 from models import config
 from models import esc_bridge as eb
 from tests.fake_esc_bridge import FakeBridge
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -175,3 +178,15 @@ def test_context_manager_closes(fake):
     with eb.EscBridge(spi=fake) as bridge:
         bridge.arm()
     assert fake.close_calls == 1 and not fake.armed
+
+
+def test_bench_checklist_covers_the_bridge_and_rc_failsafe_and_names_real_tools():
+    checks = config.hardware_checks()
+    constants = " ".join(c.constant for c in checks)
+    # Receivers may keep sending valid iBUS frames after the link is lost,
+    # which RC_TIMEOUT_S cannot detect: the receiver failsafe must be checked.
+    for needed in ("firmware version", "pulse endpoints", "CHANNEL_TO_LOGICAL", "PROP_SPIN_CCW", "watchdog",
+                   "failsafe"):
+        assert needed in constants
+    for check in checks:
+        assert not check.tool.startswith("tools/") or (ROOT / check.tool).is_file(), check.tool
