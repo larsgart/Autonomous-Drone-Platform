@@ -1,3 +1,0 @@
-# Ignoring Jupyter Notebooks so that the linguist breakdown returns meaningful language percentages.
-
-*.ipynb linguist-generated=true

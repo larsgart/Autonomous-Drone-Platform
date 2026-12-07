@@ -19,7 +19,8 @@
 #define DEBUG_STATUS_REG      0x08
 
 // Constants
-const uint8_t FIRMWARE_VERSION[2] = {1, 2}; // Firmware version 1.2
+const uint8_t FIRMWARE_VERSION[2] = {1, 3}; // Firmware version 1.3 (1.2 + motor command watchdog)
+const unsigned long MOTOR_CMD_TIMEOUT_MS = 250; // Disarm if armed and no motor command for this long
 
 // Variables
 bool serial_initialized = false;
@@ -37,6 +38,22 @@ void zero_motor_speeds(void) {
     motor_speeds[i] = 0;
   }
   motor_speeds_updated = true;
+}
+
+/*!
+  \brief Disarm and zero the motors if armed and the Jetson has stopped sending motor commands
+
+  Any accepted arm/disarm, motor speeds, or motor stop command sets motor_speeds_updated and so
+  feeds the watchdog; register reads do not. Must run before motor_speeds_updated is cleared
+*/
+void service_motor_cmd_watchdog(void) {
+  static unsigned long last_motor_cmd_ms = 0;
+  if (motor_speeds_updated) {
+    last_motor_cmd_ms = millis();
+  } else if (motors.armed && (millis() - last_motor_cmd_ms > MOTOR_CMD_TIMEOUT_MS)) {
+    motors.armed = false;
+    zero_motor_speeds();
+  }
 }
 
 /*!
@@ -218,6 +235,7 @@ void loop() {
     process_spi_cmd();
     jetson_spi.rd_data_ready = false;
   }
+  service_motor_cmd_watchdog();
 
   #ifdef ENABLE_SERIAL_DEBUG
     if (serial_initialized && motor_speeds_updated) {

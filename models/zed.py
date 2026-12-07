@@ -1,0 +1,56 @@
+"""
+Thin pyzed adapter implementing estimator.Camera. Everything else is
+hardware-free; this file is only exercised on the Jetson.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+class ZedCamera:
+    def __init__(self):
+        import pyzed.sl as sl  # ZED SDK, Jetson only
+
+        self._sl = sl
+        self._cam = sl.Camera()
+        init = sl.InitParameters()
+        init.camera_resolution = sl.RESOLUTION.HD720
+        init.coordinate_system = sl.COORDINATE_SYSTEM.RIGHT_HANDED_Y_UP  # see models.config
+        init.coordinate_units = sl.UNIT.METER
+        err = self._cam.open(init)
+        if err != sl.ERROR_CODE.SUCCESS:
+            raise RuntimeError(f"ZED open failed: {err}")
+        err = self._cam.enable_positional_tracking(
+            sl.PositionalTrackingParameters(_init_pos=sl.Transform()))
+        if err != sl.ERROR_CODE.SUCCESS:
+            self._cam.close()
+            raise RuntimeError(f"ZED positional tracking failed: {err}")
+        self._pose = sl.Pose()
+        self._sensors = sl.SensorsData()
+
+    def grab_pose(self):
+        sl = self._sl
+        if self._cam.grab() != sl.ERROR_CODE.SUCCESS:
+            return None
+        state = self._cam.get_position(self._pose, sl.REFERENCE_FRAME.WORLD)
+        if state != sl.POSITIONAL_TRACKING_STATE.OK:
+            return None
+        t = self._pose.timestamp.get_nanoseconds() * 1e-9
+        position = np.array(self._pose.get_translation(sl.Translation()).get())
+        quat = np.array(self._pose.get_orientation(sl.Orientation()).get())
+        return t, position, quat
+
+    def read_imu(self):
+        sl = self._sl
+        if self._cam.get_sensors_data(self._sensors, sl.TIME_REFERENCE.CURRENT) != sl.ERROR_CODE.SUCCESS:
+            return None
+        imu = self._sensors.get_imu_data()
+        t = imu.timestamp.get_nanoseconds() * 1e-9  # repeats if no newer sample
+        quat = np.array(imu.get_pose().get_orientation().get())
+        gyro = np.array(imu.get_angular_velocity())
+        return t, quat, gyro
+
+    def close(self) -> None:
+        if self._cam.is_opened():
+            self._cam.close()
