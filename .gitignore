@@ -1,5 +1,19 @@
-**/.DS_Store
-**/__pycache__
-*.ipynb
-**.log
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+uv.lock
+
+# Runtime output
+Logs/
+*.log
+
+# PlatformIO
+.pio/
+
+# Editors, OS, agents
 .vscode/
+.DS_Store
+.claude/
