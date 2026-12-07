@@ -1,0 +1,150 @@
+# Autonomous Drone Platform: developer and agent context
+
+How the code works and what to watch out for. Usage, wiring and the module
+list are in [README.md](README.md). Nothing has been flashed or flown;
+"tested" means simulation and fakes only.
+
+## Structure
+
+- `models/config.py` is the single source of truth for frames, signs, motor
+  order, wiring, airframe constants, limits, timing and RC mapping, and holds
+  `hardware_checks()`, the one bench checklist the tools print. Do not restate
+  its numbers elsewhere.
+- `FlightController` takes its I/O as constructor arguments: a
+  `StateEstimator`, an `IbusReader` and a `MotorOutput`. Only `MotorOutput` is
+  a `Protocol` (`EscBridge` on hardware, `NullMotorOutput` for `--dry-run`).
+  The estimator reads the ZED through the `estimator.Camera` protocol
+  (`ZedCamera` on hardware). Tests drive `step()` with fakes and the clock.
+- `import models` touches no hardware: `pyzed`, `serial` and `spidev` are
+  imported lazily in the adapters.
+- `drone.py` opens the bridge first (its self-check aborts start-up), then
+  iBUS, ZED and the pose thread. On every exit path (return, exception,
+  Ctrl-C, SIGTERM) it stops, disarms and closes in that order.
+- Tests: `tests/sim.py` (nonlinear quad) and `tests/harness.py` (fake RC,
+  motors, camera, clock) back the flight tests; `tests/fake_esc_bridge.py`
+  emulates the firmware so the loop runs on the real `EscBridge`.
+
+## Frames and sign conventions
+
+Defined in the `models/config.py` docstring. In short:
+
+- World and body axes follow the ZED's `RIGHT_HANDED_Y_UP`: +X right, +Y up,
+  +Z backward (nose along -Z).
+- Horizontal velocity is controlled in the heading frame (world rotated by
+  heading), so the gains do not depend on heading.
+- phi + = right side down, theta + = nose down, psi + = counter-clockwise
+  from above. Yaw stick right commands clockwise (negative r).
+- Motors are in logical order (front-right, rear-right, rear-left,
+  front-left) everywhere. Only `esc_bridge.py` maps them to firmware channels
+  via `CHANNEL_TO_LOGICAL`.
+- Every hardware-dependent constant has an entry in `hardware_checks()`.
+  Changing one means rerunning its bench check.
+
+## Controller
+
+- State `[v_right, v_up, v_back, phi, theta, p, q, r, z_up]`, controls
+  `[collective, roll, pitch, yaw]` in motor percent. Linearised about hover
+  from the airframe constants; gain from the continuous ARE at start-up.
+- Horizontal loops are split at the tilt angle so commanded tilt is clipped
+  to `MAX_TILT`. Yaw is a rate loop. The climb integrator `z_up` corrects the
+  hover estimate; it stops winding while the collective is saturated at
+  `MOTOR_IDLE` or `MOTOR_MAX` and is bounded by `HOVER_CORRECTION_LIMIT`.
+- Mixer signs come from `MOTOR_POSITIONS` and `PROP_SPIN_CCW`. Priority under
+  saturation: roll/pitch, then yaw, then collective. Output stays within
+  `[MOTOR_IDLE, MOTOR_MAX]` in flight.
+
+## Arming and failsafes
+
+Phases: `DISARMED` -> `SETTLING` (zero throttle for `ESC_ARM_SETTLE_S`; the
+ESCs get no pulses while disarmed and must see zero first) -> `IDLE` (motors
+at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
+`THROTTLE_TAKEOFF_US`).
+
+- Arming needs a fresh off-to-on flip of the arm switch, throttle below
+  `THROTTLE_LOW_US` and a valid state estimate. While RC is missing the switch
+  counts as on, so a switch on at boot or after an RC failsafe must be seen
+  off first. If `EscBridge.arm()` does not read back armed, the loop logs it,
+  sends a disarm and stays `DISARMED`.
+- Disarm on: switch off; no valid iBUS frame for `RC_TIMEOUT_S`; no new IMU
+  sample (timestamp not advancing) for `IMU_TIMEOUT_S`; no camera pose for
+  `POSE_TIMEOUT_S`; a non-finite controller output; the bridge reading
+  disarmed twice in a row (polled every `BRIDGE_STATUS_PERIOD_S`; replies have
+  no CRC). Late inputs inside those timeouts reuse the last good value.
+- Every armed tick sends exactly one watchdog-feeding command (speeds or
+  stop; the arming tick sends arm, then stop). Firmware 1.3+ disarms itself
+  after `MOTOR_CMD_TIMEOUT_S` without one, which covers a hung or killed
+  `drone.py`.
+- Any exception in the loop (SPI or ZED error) ends `drone.py`; the shutdown
+  path disarms. Fail-stop: in the air the drone drops.
+- The pose thread waits `POSE_RETRY_S` after a failed grab and drops
+  non-finite poses.
+- Battery and current telemetry feed no failsafe (the readings are wrong).
+
+## MCU protocol
+
+Frame: `0xBC 0x9E | cmd | data | CRC-16/CCITT-FALSE` (big-endian), SPI mode 0.
+Commands: debug mode, arm/disarm, motor speeds (4 x u16, 0..`MOTOR_SPEED_MAX`,
+firmware channel order), motor stop, LED, read register. A register read is
+two transfers: the request, then pad bytes and the value. No
+acknowledgements: state is confirmed by reading registers. The client leaves
+`MIN_TRANSFER_GAP_S` between transfers. `EscBridge()` self-checks (leave
+debug mode, read firmware version, confirm disarmed) and raises
+`EscBridgeError` on failure. Firmware 1.2 is accepted with a "no watchdog"
+warning.
+
+`tests/test_esc_bridge_contract.py` pins the client to the firmware sources:
+command IDs and lengths, register addresses and lengths, pad bytes, speed
+range, version vs watchdog, watchdog timeout, CRC init and table. It also
+compiles the firmware's packet parser and command watchdog with the host C
+compiler, feeds the parser client-encoded frames and runs the watchdog
+through timeout and `millis()` wrap. Without a C compiler these cases skip
+rather than fail. Renumbering a firmware command must fail this test.
+
+## Unverified on hardware
+
+- Firmware 1.3 builds but has not been flashed.
+- Every entry of `hardware_checks()`. `CHANNEL_TO_LOGICAL` came from an
+  earlier SPI client; `PROP_SPIN_CCW` was inferred from the PID on `main`.
+- The yaw stick convention (right = clockwise) is the opposite of both
+  previous controllers; confirm it is what the pilot expects.
+- ZED threading (grab on the pose thread, sensors on the control thread),
+  and that the IMU timestamp repeats rather than the SDK blocking when no
+  newer sample exists: the IMU staleness check relies on it.
+- 200 Hz loop timing on the Jetson; the Jetson setup steps in the README.
+- Receiver behaviour on link loss.
+
+## Known limitations
+
+Control:
+- Yaw is rate-only: no heading hold, heading drifts.
+- No horizontal velocity integrator: about 12 % steady-state velocity
+  shortfall in the simulator with drag.
+- No position hold and no landing detection.
+- Camera assumed level and facing the nose.
+- Narrow stability margin against the placeholder constants
+  (`test_stability_envelope_under_authority_mismatch` in
+  `tests/test_flight_sim.py`). With 20 ms hold / 30 ms motor lag the loop
+  limit-cycles once the true roll/pitch authority is below about 0.5x the
+  model; with 40 ms / 60 ms it holds only for about 0.67x..2x, and a
+  quadratic thrust curve (2x the authority at hover) diverges at 1.5x.
+  Before flight measure hover throttle, thrust slope at hover, inertia and
+  the motor step response.
+- The simulator has no sensor noise, IMU latency or ground effect, and
+  linear thrust by default: passing tests are not a margin guarantee.
+
+Firmware (reported, not fixed here):
+- Back-to-back SPI frames can overwrite a pending command before it runs
+  (hence the client's transfer gap).
+- A stray `0xBC` byte swallows the next frame.
+- Register replies have no CRC or framing. Rejected frames are silent.
+- `DEBUG_MODE` disarms.
+- Battery voltage and current readings are wrong (ADC scaling; Jetson
+  current reads 0).
+- Actuation is 50 Hz PWM, far slower than the control loop.
+- No pulses while disarmed, so ESCs need ~2-3 s of zero after arming.
+
+Open branches: `origin/feature/xiao-dshot` renumbers command IDs, so the
+contract test will fail when it lands (on purpose: update `esc_bridge.py`
+with it); it also lacks a `break` in its DShot case.
+`origin/fix/jabr/monitoring-readings-zero` addresses the telemetry readings.
+Both merge cleanly.
