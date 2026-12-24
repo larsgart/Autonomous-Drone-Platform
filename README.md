@@ -1,22 +1,177 @@
-# Autonomous Drone Platform (ADP-1.0)
+# Autonomous Drone Platform
 
-_This project is version 1.0 of an ongoing collaboration between [Lars Gartenberg](https://github.com/larsgart) and [Jerin Abraham](https://github.com/jerinabr)._
+Quadcopter flight controller in Python. A Jetson runs a 200 Hz velocity LQR
+on ZED camera state estimates and sends motor commands over SPI to a Seeed
+XIAO, which drives the ESCs.
 
-The goal of ADP is to construct an autonomous quadcopter from scratch, capable of simultaneous location and mapping (SLAM), collision avoidance, and object detection.
+![Simulated drone recovering from a triple roll, pulling out of a dive and rolling in a storm](docs/showcase_flight_2.webp)
 
-# Hardware/ Software Specifications
-List sensors, camera, motors, battery, frame specifications, etc.
+*The real flight controller flying a simulated drone, with the pilot's limits raised. [Run it yourself](#simulation-replay).*
 
-All computation is done on-board with the Nvidia Jetson Nano (2GB).
+Nothing here has been flashed or flown. It is tested in simulation and
+against a fake of the firmware only. See [Status](#status).
 
-Frame data is captured using the M12 Lens Camera for Raspberry Pi and is preprocessed through Python's OpenCV library.
+## Hardware and wiring
 
-# Research Papers
+| Part | Connection |
+|---|---|
+| NVIDIA Jetson | Runs `drone.py`. |
+| ZED stereo camera with IMU | Connected to the Jetson. Mounted level, lens facing the nose. |
+| FlySky receiver, iBUS output | Jetson UART at `RC_PORT` (`/dev/ttyTHS1`). Transmitter needs a switch on CH5. |
+| Seeed XIAO SAMD21 ESC bridge | SPI slave on Jetson `/dev/spidev0.0`. XIAO pins: MISO PA04, SCK PA05, CS PA06, MOSI PA07. Firmware: `Seeed_XIAO/Jetson_ESC_Bridge/` (1.3). |
+| Four ESCs, X frame | 50 Hz PWM from XIAO PA8, PA11, PA10, PA2 (firmware motors 1-4). Endpoints calibrated to 1000-2000 us. |
 
-[Control of a Quadrotor with Reinforcement Learning](https://arxiv.org/abs/1707.05110)
+Which firmware channel drives which motor is `CHANNEL_TO_LOGICAL` in
+`models/config.py`; the bench check below confirms it.
 
-[Deep Convolutional Neural Network-Based Autonomous Drone Navigation](https://arxiv.org/abs/1905.01657.pdf)
+## Architecture
 
-[AutoPilot: Automating Co-Design Space Exploration for Autonomous UAVs](https://arxiv.org/abs/2102.02988.pdf)
+```
+FlySky iBUS --UART--> rx.py ----------+
+                                      v
+ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
+                                      |                                   |
+                                      +-- arming, failsafes   esc_bridge.py --SPI--> XIAO --PWM--> ESCs
+```
 
-[Learning to Fly—a Gym Environment with PyBullet Physics for Reinforcement Learning of Multi-agent Quadcopter Control](https://arxiv.org/abs/2103.02142v3.pdf)
+| Module | Role |
+|---|---|
+| `drone.py` | Entry point. Opens hardware, runs the loop, disarms on every exit path. |
+| `models/config.py` | Frames, signs, wiring, airframe constants, limits, timing, RC mapping, bench checklist. |
+| `models/estimator.py` | Attitude and rates from the IMU; heading-frame velocity from camera poses. |
+| `models/flight_controller.py` | Fixed-rate loop: arming phases, failsafes, controller, mixer, motor output. |
+| `models/lqr.py` | Velocity LQR with a climb-rate integrator. |
+| `models/mixer.py` | Controls to four motor percents. |
+| `models/rx.py` | Non-blocking iBUS reader. |
+| `models/esc_bridge.py` | SPI client for the XIAO firmware. |
+| `models/zed.py` | pyzed adapter. |
+| `models/telemetry.py` | Reports every tick to `tools/flight_recorder.py`, the process that writes the log and serves the live view. |
+| `tools/` | `check_lqr.py`, `motor_spin_check.py`, `verify_zed.py`, `sim_viewer.py`, `live_demo.py`, `gen_crc_table.py`. |
+
+Internals, conventions and known hazards: [CONTEXT.md](CONTEXT.md).
+
+## Install
+
+Development machine (no hardware needed). Requires [uv](https://docs.astral.sh/uv/):
+
+```
+uv sync
+```
+
+Jetson:
+
+1. Free the iBUS UART from the serial console:
+   `sudo systemctl disable --now nvgetty.service`. If the kernel console is
+   on the same UART, remove its `console=` entry from the `APPEND` line in
+   `/boot/extlinux/extlinux.conf`.
+2. Enable SPI in the pinmux (`sudo /opt/nvidia/jetson-io/jetson-io.py`), put
+   `spidev` in `/etc/modules-load.d/spidev.conf`, reboot, check
+   `/dev/spidev0.0` exists.
+3. Install the ZED SDK. It provides `pyzed`; it is not on PyPI.
+4. Create the environment with system site packages so `pyzed` is visible:
+   ```
+   uv venv --system-site-packages
+   uv sync --extra jetson
+   ```
+   The user needs access to the UART and `/dev/spidev0.0`.
+
+## Tests
+
+```
+uv run pytest
+```
+
+Covers the simulator, safety and shutdown, iBUS, bridge client, and the
+firmware contract. The contract test compiles parts of the firmware with the
+host C compiler and is skipped if there is none: check the skip count.
+
+## Simulation replay
+
+Flies the real controller against the simulated drone in `tests/sim.py` and
+writes a 3D replay to `Logs/sim_replay.html`. No hardware needed.
+
+```
+uv run python tools/sim_viewer.py --open              # all scenarios
+uv run python tools/sim_viewer.py --only wind flip    # just these
+```
+
+`--log Logs/flight_<time>.csv` replays the log of a real flight instead.
+
+Scenarios live in `tools/sim_scenarios.py`. The simulator has no sensor noise,
+uses placeholder airframe constants and shares its motor layout with the
+controller, so it cannot reveal wrong wiring: only the bench procedure can.
+
+## Firmware
+
+```
+uvx --from platformio pio run -d Seeed_XIAO/Jetson_ESC_Bridge             # build
+uvx --from platformio pio run -d Seeed_XIAO/Jetson_ESC_Bridge -t upload   # flash over USB
+```
+
+## Bench procedure
+
+Props off throughout. Each step's procedure is printed by the tools from
+`hardware_checks()` in `models/config.py`.
+
+1. `uv run python tools/check_lqr.py`: gains, closed-loop poles, the full checklist.
+2. Flash the firmware.
+3. `uv run python tools/motor_spin_check.py` (battery connected): firmware
+   version, wiring map, prop spin directions, command watchdog. Options:
+   `--percent`, `--seconds`. Probe the ESC pulses with a scope during this run.
+4. `uv run python tools/verify_zed.py`: gyro units and axes, attitude and
+   velocity signs, stick directions, arm switch, receiver failsafe.
+5. Measure mass, inertia, arm length and hover throttle; update
+   `models/config.py`; rerun step 1.
+6. `uv run python drone.py --dry-run`: full loop with ZED and RC, arming and
+   failsafes, no motor output. Add `--live` and carry the drone around by hand:
+   the drone on screen must move, turn and tilt the same way.
+
+First hovers tethered.
+
+## Flying
+
+```
+uv run python drone.py
+```
+
+- Arm: throttle low, then flip the CH5 switch from off to on. Arming is
+  refused without a state estimate. Motors stay at zero while the ESCs
+  initialise (`ESC_ARM_SETTLE_S`), then spin at idle.
+- Throttle above centre takes off. In flight the sticks command velocity in
+  the heading frame; centred sticks hold velocity, not position.
+  - CH1 roll: right/left speed. CH2 pitch: forward/back speed.
+  - CH3 throttle: climb rate. CH4 yaw: yaw rate, stick right = clockwise.
+- Disarm (the drone drops if airborne): switch off, no iBUS frame for
+  `RC_TIMEOUT_S`, stale IMU or camera pose, non-finite controller output, the
+  bridge reporting itself disarmed, or any exception in the loop. Re-arm by
+  switching off and on again.
+- No landing detection: switch off after touchdown.
+- Warnings go to the console, the full log to `Logs/`. Every run also writes
+  `Logs/flight_<time>.csv`, one row per control tick (about 6 MB per minute).
+
+### Live view
+
+`uv run python drone.py --live` serves the 3D view on port 8000. Open the
+printed address in a browser on another machine in the same network. It is
+view-only, but anyone on that network can watch. It shows what the drone
+believes, so camera drift moves the picture too, and it cannot reveal swapped
+motors. Try it without a drone: `uv run python tools/live_demo.py`.
+
+## Parameters
+
+All tunables, sign conventions, wiring and RC mapping live in
+`models/config.py`. LQR weights are in `models/lqr.py`. Constants marked as
+hardware-dependent each have a bench check; changing one means rerunning it.
+
+## Status
+
+- Unverified on hardware: every sign, unit and wiring constant in
+  `hardware_checks()`, loop timing on the Jetson, and the Jetson setup above.
+- Airframe constants in `models/config.py` are placeholders. The stability
+  margin against them is narrow (see CONTEXT.md): measure before flying.
+- RC loss is detected only if the receiver stops sending iBUS frames or drops
+  CH5. Many FlySky receivers keep sending; set the receiver failsafe (bench
+  step 4).
+- Firmware 1.3 (command watchdog) builds but has not been flashed. 1.2 is
+  accepted with a warning and has no watchdog.
+- Battery and current telemetry from the bridge are wrong and unused.
