@@ -9,7 +9,9 @@ quaternion (x, y, z, w), body-to-world. Motors follow commands with a
 first-order lag; the ground stops the drone from sinking. Thrust is linear in
 the command by default (as the controller's model assumes); with
 thrust_exponent=2 it follows command^2 through the same hover point, like a
-real prop, which doubles the control authority at hover.
+real prop, which doubles the control authority at hover. `wind` is the air's
+world velocity (drag acts on the airspeed); `motor_gain` scales each motor's
+thrust, to model mismatched motors.
 """
 
 from __future__ import annotations
@@ -52,7 +54,7 @@ class QuadSim:
     def __init__(self, hover_throttle=config.HOVER_THROTTLE, mass=config.MASS,
                  inertia=(config.I_PITCH, config.I_YAW, config.I_ROLL),
                  motor_tau=0.03, drag=0.15, dt=0.001, heading=0.0, altitude=0.0,
-                 thrust_exponent=1.0):
+                 thrust_exponent=1.0, wind=(0.0, 0.0, 0.0), motor_gain=(1.0, 1.0, 1.0, 1.0)):
         self.mass = mass
         self.hover_throttle = hover_throttle
         self.thrust_exponent = thrust_exponent
@@ -63,6 +65,8 @@ class QuadSim:
         self.spin = np.array(config.PROP_SPIN_CCW, dtype=float)
         self.motor_tau = motor_tau
         self.drag = drag
+        self.wind = np.array(wind, dtype=float)
+        self.motor_gain = np.array(motor_gain, dtype=float)
         self.dt = dt
         self.t = 0.0
         self.pos = np.array([0.0, altitude, 0.0])
@@ -84,10 +88,15 @@ class QuadSim:
         for _ in range(int(round(duration / self.dt))):
             self._step(commands)
 
+    def thrusts(self):
+        """Thrust of each motor now, N, logical order."""
+        curve = (self.motors / self.hover_throttle) ** self.thrust_exponent
+        return self.k_thrust * self.hover_throttle * curve * self.motor_gain
+
     def _step(self, commands):
         dt = self.dt
         self.motors += (commands - self.motors) * (dt / self.motor_tau)
-        thrusts = self.k_thrust * self.hover_throttle * (self.motors / self.hover_throttle) ** self.thrust_exponent
+        thrusts = self.thrusts()
         torque = np.zeros(3)
         for r, f in zip(self.positions, thrusts):
             torque += np.cross(r, [0.0, f, 0.0])
@@ -95,7 +104,7 @@ class QuadSim:
 
         force = rotate(self.quat, [0.0, thrusts.sum(), 0.0])
         force += [0.0, -self.mass * config.G, 0.0]
-        force -= self.drag * self.vel
+        force -= self.drag * (self.vel - self.wind)
         acc = force / self.mass
 
         if self.on_ground() and acc[1] <= 0.0:

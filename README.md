@@ -4,6 +4,10 @@ Quadcopter flight controller in Python. A Jetson runs a 200 Hz velocity LQR
 on ZED camera state estimates and sends motor commands over SPI to a Seeed
 XIAO, which drives the ESCs.
 
+![Simulated drone recovering from a triple roll, pulling out of a dive and rolling in a storm](docs/showcase_flight_2.webp)
+
+*The real flight controller flying a simulated drone, with the pilot's limits raised. [Run it yourself](#simulation-replay).*
+
 Nothing here has been flashed or flown. It is tested in simulation and
 against a fake of the firmware only. See [Status](#status).
 
@@ -41,7 +45,7 @@ ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
 | `models/rx.py` | Non-blocking iBUS reader. |
 | `models/esc_bridge.py` | SPI client for the XIAO firmware. |
 | `models/zed.py` | pyzed adapter. |
-| `tools/` | `check_lqr.py`, `motor_spin_check.py`, `verify_zed.py`, `gen_crc_table.py`. |
+| `tools/` | `check_lqr.py`, `motor_spin_check.py`, `verify_zed.py`, `sim_viewer.py`, `gen_crc_table.py`. |
 
 Internals, conventions and known hazards: [CONTEXT.md](CONTEXT.md).
 
@@ -79,6 +83,20 @@ uv run pytest
 Covers the simulator, safety and shutdown, iBUS, bridge client, and the
 firmware contract. The contract test compiles parts of the firmware with the
 host C compiler and is skipped if there is none: check the skip count.
+
+## Simulation replay
+
+Flies the real controller against the simulated drone in `tests/sim.py` and
+writes a 3D replay to `Logs/sim_replay.html`. No hardware needed.
+
+```
+uv run python tools/sim_viewer.py --open              # all scenarios
+uv run python tools/sim_viewer.py --only wind flip    # just these
+```
+
+Scenarios live in `tools/sim_scenarios.py`. The simulator has no sensor noise,
+uses placeholder airframe constants and shares its motor layout with the
+controller, so it cannot reveal wrong wiring: only the bench procedure can.
 
 ## Firmware
 

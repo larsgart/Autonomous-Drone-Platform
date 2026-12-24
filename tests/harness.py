@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from models import config
 from models.estimator import VelocityEstimator, make_state
 from models.flight_controller import FlightController, Phase
@@ -88,7 +90,8 @@ class FakeMotors:
 
 class SimStateSource:
     """Emulates the ZED: IMU every read, poses at CAMERA_RATE_HZ through the
-    production VelocityEstimator."""
+    production VelocityEstimator. `pose_offset` shifts the reported position,
+    as a relocalising tracker does."""
 
     def __init__(self, sim, clock):
         self.sim = sim
@@ -97,11 +100,12 @@ class SimStateSource:
         self.pose = None
         self.next_pose = clock()
         self.alive = True
+        self.pose_offset = np.zeros(3)
 
     def read(self):
         now = self.clock()
         if self.alive and now >= self.next_pose:
-            v = self.velocity.update(self.sim.t, self.sim.pos.copy(), self.sim.quat)
+            v = self.velocity.update(self.sim.t, self.sim.pos + self.pose_offset, self.sim.quat)
             self.pose = (v, now)
             self.next_pose += 1.0 / CAMERA_RATE_HZ
         if self.pose is None:

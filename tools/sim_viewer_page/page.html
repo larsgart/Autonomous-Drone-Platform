@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulation replay</title>
+<style>
+{{STYLE}}
+</style>
+</head>
+<body>
+<nav id="runs">
+  <h1>Simulation</h1>
+  <div id="scenarios"></div>
+</nav>
+<main>
+  <header>
+    <button id="toggle-runs" class="panel-toggle"></button>
+    <div>
+      <h2 id="title"></h2>
+      <p id="description"></p>
+    </div>
+    <button id="toggle-charts" class="panel-toggle"></button>
+  </header>
+  <div id="stage">
+    <canvas id="view" aria-label="3D view of the drone"></canvas>
+    <div id="status" role="status"></div>
+    <div id="arrows"></div>
+    <div id="instruments"></div>
+  </div>
+  <div id="controls">
+    <div class="row">
+      <button id="play">Play</button>
+      <input id="time" type="range" min="0" step="0.01" aria-label="Time">
+      <span id="clock"></span>
+      <select id="speed" aria-label="Playback speed">
+        <option value="0.02">0.02×</option>
+        <option value="0.1">0.1×</option>
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+      </select>
+    </div>
+    <ol id="events" aria-label="Events"></ol>
+  </div>
+</main>
+<aside id="charts"></aside>
+<script type="application/json" id="data">{{DATA}}</script>
+{{SCRIPTS}}
+</body>
+</html>

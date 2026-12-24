@@ -100,12 +100,17 @@ class VelocityController:
         k = self.K[row]
         return float(np.clip(-k[v_col] * v_err / k[angle_col], -config.MAX_TILT, config.MAX_TILT))
 
+    def tilt_setpoints(self, v_heading, sp: Setpoint) -> tuple[float, float]:
+        """(phi, theta) the horizontal loops steer toward, rad."""
+        v_right, _, v_back = v_heading
+        return (self.tilt_setpoint(v_right - sp.v_right, ROLL, V_RIGHT, PHI),
+                self.tilt_setpoint(v_back + sp.v_fwd, PITCH, V_BACK, THETA))
+
     def compute(self, s: State, sp: Setpoint, dt: float) -> Command:
         K = self.K
-        v_right, v_up, v_back = s.v_heading
+        v_up = s.v_heading[1]
 
-        phi_sp = self.tilt_setpoint(v_right - sp.v_right, ROLL, V_RIGHT, PHI)
-        theta_sp = self.tilt_setpoint(v_back + sp.v_fwd, PITCH, V_BACK, THETA)
+        phi_sp, theta_sp = self.tilt_setpoints(s.v_heading, sp)
         roll = -K[ROLL, PHI] * (s.phi - phi_sp) - K[ROLL, P] * s.p
         pitch = -K[PITCH, THETA] * (s.theta - theta_sp) - K[PITCH, Q] * s.q
         yaw = -K[YAW, R] * (s.r - sp.r)
