@@ -64,7 +64,7 @@ class View3D {
     this.#drawWindStreaks(wind.filter(isBehindDrone));
     this.#drawDrone(recording, time, sample, exposure);
     this.#drawMotorArrows(sample);
-    this.#drawVelocityArrows(sample);
+    this.#drawVelocityArrows(recording, sample);
     this.#drawWindStreaks(wind.filter(streak => !isBehindDrone(streak)));
     if (!this.renderer.available) this.#drawWebGLNotice();
   }
@@ -193,8 +193,9 @@ class View3D {
     });
   }
 
-  #drawVelocityArrows(sample) {
+  #drawVelocityArrows(recording, sample) {
     for (const { prefix, color, width, dashed } of ARROWS) {
+      if (!recording.hasVelocity(prefix)) continue;
       const offset = velocityToOffset(worldVelocity(sample, prefix));
       this.#arrow(this.target, offset, themeColor(color), width, dashed ? [6, 5] : []);
     }

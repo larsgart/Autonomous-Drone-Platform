@@ -92,7 +92,8 @@ class Chart {
   #timeAt(event) {
     const box = this.canvas.getBoundingClientRect();
     const fraction = (event.clientX - box.left - PLOT.left) / (box.width - PLOT.left - PLOT.right);
-    return clamp(fraction, 0, 1) * this.recording.duration;
+    const { start, duration } = this.recording;
+    return start + clamp(fraction, 0, 1) * (duration - start);
   }
 
   #showTooltip(index, event) {
@@ -116,14 +117,20 @@ class Chart {
   load(recording) {
     this.recording = recording;
     this.tooltip.hidden = true;
-    this.axis = axisFor(this.series.flatMap(series => recording.columns[series.column]), this);
+    this.#fitAxis();
+  }
+
+  #fitAxis() {
+    this.axis = axisFor(this.series.flatMap(series => this.recording.columns[series.column]), this);
   }
 
   draw(time, hoverIndex) {
     const { ctx, width, height } = prepareCanvas(this.canvas);
+    if (this.recording.growing) this.#fitAxis();
     const { recording, axis } = this;
+    const { start, duration, timeLabels } = recording;
     const right = width - PLOT.right, bottom = height - PLOT.bottom;
-    const toX = t => PLOT.left + t / recording.duration * (right - PLOT.left);
+    const toX = t => PLOT.left + (t - start) / (duration - start || 1) * (right - PLOT.left);
     const toY = value => bottom - (value - axis.low) / (axis.high - axis.low) * (bottom - PLOT.top);
     const verticalLine = (t, color, lineWidth) =>
       strokePath(ctx, [[toX(t), PLOT.top], [toX(t), bottom]], { strokeStyle: themeColor(color), lineWidth });
@@ -133,11 +140,11 @@ class Chart {
     this.#drawAxis(ctx, toY, right);
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left";
-    ctx.fillText("0 s", PLOT.left, height - 3);
+    ctx.fillText(timeLabels[0], PLOT.left, height - 3);
     ctx.textAlign = "right";
-    ctx.fillText(`${recording.duration.toFixed(1)} s`, right, height - 3);
+    ctx.fillText(timeLabels[1], right, height - 3);
 
-    for (const event of recording.events) verticalLine(event.t, "--axis", 1);
+    for (const { t } of recording.events) if (t >= start && t <= duration) verticalLine(t, "--axis", 1);
     const dashedFirst = [...this.series].sort((a, b) => Boolean(b.dashed) - Boolean(a.dashed));
     for (const { column, color, dashed } of dashedFirst) {
       const points = recording.columns[column].map((value, i) => [toX(recording.times[i]), toY(value)]);
@@ -190,8 +197,10 @@ class ValueTable {
 }
 
 class ChartPanel {
-  constructor(parent, { motorNames, motorColors, onChange, onSeek }) {
-    const definitions = chartDefinitions(motorNames, motorColors);
+  /** `columns` are those the recordings have; series without one are left out. */
+  constructor(parent, { motorNames, motorColors, columns, onChange, onSeek }) {
+    const definitions = chartDefinitions(motorNames, motorColors)
+      .map(({ series, ...rest }) => ({ ...rest, series: series.filter(({ column }) => columns.includes(column)) }));
     const onHover = index => {
       this.hoverIndex = index;
       onChange();

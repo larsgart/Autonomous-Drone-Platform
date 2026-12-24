@@ -20,6 +20,12 @@ list are in [README.md](README.md). Nothing has been flashed or flown;
 - `drone.py` opens the bridge first (its self-check aborts start-up), then
   iBUS, ZED and the pose thread. On every exit path (return, exception,
   Ctrl-C, SIGTERM) it stops, disarms and closes in that order.
+- `FlightController` reports every tick to its `telemetry`. That only packs a
+  row (`telemetry.COLUMNS`) into a non-blocking socket: when the recorder
+  process is slow rows are dropped, when it dies telemetry goes quiet. Keep log
+  writing and the live view in that process, where they cannot hold the GIL.
+  `drone.py` starts it before opening the hardware; it ends when the socket
+  closes, so the log is finished even if `drone.py` is killed.
 - Tests: `tests/sim.py` (nonlinear quad) and `tests/harness.py` (fake RC,
   motors, camera, clock) back the flight tests; `tests/fake_esc_bridge.py`
   emulates the firmware so the loop runs on the real `EscBridge`.

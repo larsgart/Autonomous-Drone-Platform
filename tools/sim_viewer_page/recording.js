@@ -1,4 +1,5 @@
-// One recorded flight, as written by record() in tools/sim_viewer.py.
+// One recorded flight: simulated (tools/sim_viewer.py) or from a log
+// (tools/flight_data.py), which has no true velocity and no wind.
 
 const QUATERNION = ["qx", "qy", "qz", "qw"];
 
@@ -32,25 +33,48 @@ function worldVelocity(sample, prefix) {
 }
 
 const WIND_COLUMNS = ["wind_x", "wind_y", "wind_z"];
-const windVelocity = sample => WIND_COLUMNS.map(name => sample[name]);
+const windVelocity = sample => WIND_COLUMNS.map(name => sample[name] ?? 0);
 
 class Recording {
   constructor({ id, title, description, maxTilt, columns, rows, events }) {
     Object.assign(this, { id, title, description, maxTilt, events });
     this.columns = Object.fromEntries(columns.map((name, i) => [name, rows.map(row => row[i])]));
     this.times = this.columns.t;
-    this.duration = this.times[this.times.length - 1];
-    const integrated = ["rpm0", "rpm1", "rpm2", "rpm3", ...WIND_COLUMNS];
-    this.integrals = Object.fromEntries(integrated.map(name => [name, this.#integrate(name)]));
+    const integrated = ["rpm0", "rpm1", "rpm2", "rpm3", ...WIND_COLUMNS].filter(name => this.has(name));
+    this.integrals = Object.fromEntries(integrated.map(name => [name, []]));
+    this.extendIntegrals();
   }
 
-  /** Integral over time of a column at every sample. */
-  #integrate(name) {
-    const values = this.columns[name], totals = [0];
-    for (let i = 1; i < values.length; i++) {
-      totals.push(totals[i - 1] + (values[i - 1] + values[i]) / 2 * (this.times[i] - this.times[i - 1]));
+  has(column) {
+    return column in this.columns;
+  }
+
+  hasVelocity(prefix) {
+    return this.has(`${prefix}_fwd`);
+  }
+
+  get start() {
+    return 0;
+  }
+
+  get duration() {
+    return this.times[this.times.length - 1] ?? 0;
+  }
+
+  /** What to write at both ends of a time axis. */
+  get timeLabels() {
+    return ["0 s", `${this.duration.toFixed(1)} s`];
+  }
+
+  /** Integrals over time of some columns, brought up to the last sample. */
+  extendIntegrals() {
+    const { times } = this;
+    for (const [name, totals] of Object.entries(this.integrals)) {
+      const values = this.columns[name];
+      for (let i = totals.length; i < values.length; i++) {
+        totals.push(i === 0 ? 0 : totals[i - 1] + (values[i - 1] + values[i]) / 2 * (times[i] - times[i - 1]));
+      }
     }
-    return totals;
   }
 
   #integralAt(name, time) {
@@ -66,7 +90,7 @@ class Recording {
 
   /** How far the wind has carried the air by `time`, m. */
   windTravelAt(time) {
-    return WIND_COLUMNS.map(name => this.#integralAt(name, time));
+    return this.has("wind_x") ? WIND_COLUMNS.map(name => this.#integralAt(name, time)) : [0, 0, 0];
   }
 
   /** One numeric column at `time`, interpolated between samples. */
@@ -113,7 +137,7 @@ class Recording {
   }
 
   hasWind() {
-    return WIND_COLUMNS.some(name => this.columns[name].some(value => value !== 0));
+    return WIND_COLUMNS.some(name => this.columns[name]?.some(value => value !== 0));
   }
 
   lastEventAt(time) {

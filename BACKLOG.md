@@ -1,8 +1,8 @@
 # Backlog
 
 Follow-ups from a review of the LQR refactor (commits `f0ad5b0`..`92aab87`)
-on 2026-12-24. Nothing here is implemented yet. Read [CONTEXT.md](CONTEXT.md)
-first for frames, signs and the arming state machine. Delete an item when it
+on 2026-12-24. Landed items are removed; the others keep their numbers. Read
+[CONTEXT.md](CONTEXT.md) first for frames, signs and the arming state machine. Delete an item when it
 lands, and update CONTEXT.md / README.md where they describe the old behaviour.
 
 Rules that apply to every item:
@@ -14,7 +14,7 @@ Rules that apply to every item:
 - Every armed tick must still send exactly one watchdog-feeding command.
 - Numbers proposed below are starting points, not measured values.
 
-Suggested order: 1, 2, bench checklist, airframe measurements, 7, then the
+Suggested order: 1, bench checklist, airframe measurements, 7, then the
 rest. Item 8 must be settled before any untethered flight.
 
 ## Low-hanging fruit
@@ -34,7 +34,7 @@ the props keep driving until the pilot hits the arm switch.
   for a few consecutive *fresh* IMU samples (about 5). Reused stale samples
   must not advance the count.
 - Trade-off: *simulated*, a drone knocked to 170 deg at 3 m rights itself
-  (`flip` in `tools/sim_viewer.py`), and this cutoff would turn that into a
+  (`flip` in `tools/sim_scenarios.py`), and this cutoff would turn that into a
   fall. The sustained-tilt delay decides which wins: a crash on the ground
   (`stuck`) never levels, a mid-air upset does. Pick the delay with Lars.
 - Refuse to arm above about 10 deg of tilt, with a log warning like the other
@@ -44,30 +44,6 @@ the props keep driving until the pilot hits the arm switch.
 **Tests** (`tests/test_safety.py`): sustained tilt disarms, including inverted;
 one bad sample does not; arming on a slope is refused; the 20 deg upset tests
 in `tests/test_flight_sim.py` still recover.
-
-### 2. Flight log at full rate
-
-**Problem.** `step()` logs a text line every 20th tick (10 Hz). That is too
-sparse to identify motor lag, check loop timing or explain a crash.
-
-**Change.** Record one row per tick to `Logs/`, in every phase:
-- monotonic time, measured dt, phase
-- IMU timestamp, whether the sample was fresh, pose age
-- phi, theta, psi, p, q, r, heading-frame velocity
-- setpoint, controller command, climb integrator, four motor percents
-- raw RC channels and RC age
-
-Inject the recorder into `FlightController` like the other I/O, with a no-op
-default. Do not block the control loop on disk: hand rows to a writer thread
-and flush regularly, so a crash or power cut loses little. Record the git
-commit, the config constants and K once per file. Use a format that `numpy`
-can load without new dependencies.
-
-Item 9 should read this same format, so simulated and real flights can be
-viewed with one tool. `State` does not carry the IMU timestamp today.
-
-**Tests**: one row per tick; a failing writer does not stop the loop; the file
-is readable after an exception exit.
 
 ### 3. Horizontal velocity integrator
 
@@ -188,20 +164,6 @@ starting from the last climb-integrator value. Decide with Lars: descent
 collective, time limit before disarm, whether the pilot keeps tilt control,
 and whether tracking may resume. IMU loss must still disarm at once. Without
 an altitude source, touchdown cannot be detected.
-
-### 9. Replay real flights in the viewer
-
-`tools/sim_viewer.py` replays simulated flights in 3D. Once item 2 exists, add
-a loader that turns a flight log into the same recording dict (`COLUMNS`,
-`rows`, `events`; see `record()`). A real log has no true position or speed,
-so the page must handle missing columns and label estimates as estimates.
-
-A live view flown with a gamepad is also possible: a 13 s simulated flight ran
-in about 2 s on Lars's machine.
-
-The simulator takes motor geometry and prop spin from `models/config.py`, so
-a convincing animation cannot reveal that those constants are wrong on the
-real drone. Only the bench checklist can.
 
 ### 10. Battery failsafe
 

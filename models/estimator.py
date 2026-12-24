@@ -13,7 +13,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 import numpy as np
 
@@ -43,6 +43,18 @@ class State:
     r: float
     v_heading: np.ndarray   # m/s (right, up, backward) in the heading frame
     pose_time: float        # monotonic time of the last camera pose
+    # Not used for control, only reported:
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0)  # m, world, from the camera
+    heading: float = 0.0    # rad, psi of the camera pose; the IMU's own psi can differ
+    imu_time: float = 0.0   # s, sensor clock
+
+
+class Pose(NamedTuple):
+    """The newest camera pose, as PoseTracker publishes it."""
+    v_heading: np.ndarray   # m/s, filtered, heading frame
+    time: float             # monotonic arrival time
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    heading: float = 0.0
 
 
 def rotation_matrix(quat) -> np.ndarray:
@@ -114,7 +126,7 @@ class PoseTracker:
         self._clock = clock
         self._velocity = VelocityEstimator()
         self._lock = threading.Lock()
-        self._latest: tuple[np.ndarray, float] | None = None
+        self._latest: Pose | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="pose", daemon=True)
 
@@ -126,8 +138,7 @@ class PoseTracker:
         if self._thread.is_alive():
             self._thread.join(timeout=1.0)
 
-    def latest(self) -> tuple[np.ndarray, float] | None:
-        """(heading-frame velocity, monotonic arrival time) or None."""
+    def latest(self) -> Pose | None:
         with self._lock:
             return self._latest
 
@@ -152,8 +163,10 @@ class PoseTracker:
                 log.warning("Pose tracking back after %d failed grabs", failures)
                 failures = 0
             v = self._velocity.update(*sample)
+            _, position, quat = sample
+            pose = Pose(v, self._clock(), tuple(position), attitude(quat)[2])
             with self._lock:
-                self._latest = (v, self._clock())
+                self._latest = pose
 
 
 class StateEstimator:
@@ -177,14 +190,16 @@ class StateEstimator:
         if not imu_time > self._last_imu_time:
             return None
         self._last_imu_time = imu_time
-        return make_state(quat, gyro, *pose)
+        return make_state(quat, gyro, *pose, imu_time=imu_time)
 
 
-def make_state(quat, gyro_raw, v_heading, pose_time: float) -> State | None:
+def make_state(quat, gyro_raw, v_heading, pose_time: float, position=(0.0, 0.0, 0.0),
+               heading: float = 0.0, imu_time: float = 0.0) -> State | None:
     """Build a State, or None if any input is not finite."""
     if not (np.all(np.isfinite(quat)) and np.all(np.isfinite(gyro_raw))
             and np.all(np.isfinite(v_heading)) and np.linalg.norm(quat) > 0.5):
         return None
     phi, theta, psi = attitude(quat)
     p, q, r = body_rates(gyro_raw)
-    return State(phi, theta, psi, p, q, r, np.asarray(v_heading, dtype=float), pose_time)
+    return State(phi, theta, psi, p, q, r, np.asarray(v_heading, dtype=float), pose_time,
+                 position, heading, imu_time)

@@ -5,7 +5,7 @@ const DISPLAY_FRAME_S = 1 / 60;
 const MAX_FRAME_S = 0.1; // a background tab must not skip ahead
 
 class Player {
-  constructor({ recordings, motorNames, motorPositions, spinCcw, propDiameter }) {
+  constructor({ recordings, live, motorNames, motorPositions, spinCcw, propDiameter }) {
     this.recordings = recordings.map(recording => new Recording(recording));
     this.time = 0;
     this.playing = false;
@@ -17,19 +17,33 @@ class Player {
     this.view = new View3D(byId("view"), {
       motorPositions, spinCcw, propRadius: propDiameter / 2, motorColors: MOTOR_COLORS, onChange,
     });
-    this.charts = new ChartPanel(byId("charts"), { motorNames, motorColors: MOTOR_COLORS, onChange, onSeek });
+    this.charts = new ChartPanel(byId("charts"), {
+      motorNames, motorColors: MOTOR_COLORS, columns: (live ?? recordings[0]).columns, onChange, onSeek,
+    });
     this.instruments = [new TiltDial(byId("instruments")), new StickDisplay(byId("instruments"))];
-    this.events = new EventTimeline(byId("events"), time => this.seek(time));
+    this.events = new EventTimeline(byId("events"), time => {
+      if (!this.live) this.seek(time);
+    });
     this.arrowLegend = new ArrowLegend(byId("arrows"));
     new PanelToggle(byId("toggle-runs"), byId("runs"), { label: "Runs", arrows: ["‹", "›"], arrowFirst: true });
     new PanelToggle(byId("toggle-charts"), byId("charts"), { label: "Charts", arrows: ["›", "‹"] });
     this.#addScenarioButtons();
     this.#listen();
+    if (live) this.#followLive(live);
+  }
+
+  /** Follow a stream: nothing to choose, seek or pause. */
+  #followLive(description) {
+    document.title = description.title;
+    document.body.classList.add("live");
+    byId("runs").hidden = true;
+    this.live = new LiveStream(description, recording => this.select(recording));
   }
 
   start() {
-    this.select(this.recordings.find(({ id }) => `#${id}` === location.hash) ?? this.recordings[0]);
     requestAnimationFrame(now => this.#onFrame(now));
+    if (this.live) return;
+    this.select(this.recordings.find(({ id }) => `#${id}` === location.hash) ?? this.recordings[0]);
   }
 
   select(recording) {
@@ -55,6 +69,7 @@ class Player {
 
   /** Seek by hand: playback stops where the user puts it. */
   scrubTo(time) {
+    if (this.live) return;
     this.setPlaying(false);
     this.seek(time);
   }
@@ -83,7 +98,7 @@ class Player {
     byId("time").addEventListener("input", event => this.scrubTo(Number(event.target.value)));
     addEventListener("keydown", event => {
       // Space already presses a focused button or opens a focused menu.
-      if (event.key !== " " || event.target.matches("button, select")) return;
+      if (this.live || event.key !== " " || event.target.matches("button, select")) return;
       event.preventDefault();
       this.setPlaying(!this.playing);
     });
@@ -92,7 +107,8 @@ class Player {
   }
 
   #onFrame(now) {
-    if (this.playing) this.#advance(Math.min(MAX_FRAME_S, (now - this.lastFrame) / 1000));
+    if (this.live) this.#advanceLive(Math.min(MAX_FRAME_S, (now - this.lastFrame) / 1000));
+    else if (this.playing) this.#advance(Math.min(MAX_FRAME_S, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     if (this.needsDraw) {
       this.needsDraw = false;
@@ -110,8 +126,17 @@ class Player {
     if (this.time >= this.recording.duration) this.setPlaying(false);
   }
 
+  #advanceLive(seconds) {
+    const hasRows = this.live.recording?.times.length > 0;
+    if (hasRows) this.seek(this.live.advance(this.time, seconds));
+    const problem = this.live.problem(hasRows && this.recording.sampleAt(this.time));
+    byId("problem").textContent = problem;
+    byId("stage").classList.toggle("stale", problem.startsWith("Signal lost"));
+  }
+
   #draw() {
     const { recording, time } = this;
+    if (!recording?.times.length) return;
     const sample = recording.sampleAt(time);
     // Simulated time one display frame covers: how far the props smear.
     this.view.draw(recording, time, sample, this.playing ? this.speed * DISPLAY_FRAME_S : 0);

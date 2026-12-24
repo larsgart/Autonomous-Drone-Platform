@@ -9,23 +9,30 @@ class EventTimeline {
     new ResizeObserver(() => this.#center("instant")).observe(list);
   }
 
-  load({ events, duration }) {
-    this.events = events;
-    this.duration = duration;
+  load(recording) {
+    this.recording = recording;
+    this.events = recording.events;
     this.current = -1;
     this.list.replaceChildren();
-    this.items = events.map(({ t, label }) => {
+    this.items = [];
+    this.#addNewItems();
+    this.#center("instant");
+  }
+
+  /** A live flight gains events while it is shown. */
+  #addNewItems() {
+    for (const { t, label } of this.events.slice(this.items.length)) {
       const item = addElement(this.list, "li");
       const button = addElement(item, "button");
       addElement(button, "span", `${t.toFixed(1)} s`, "event-time");
       button.append(label);
       button.addEventListener("click", () => this.onSeek(t));
-      return item;
-    });
-    this.#center("instant");
+      this.items.push(item);
+    }
   }
 
   draw(time) {
+    this.#addNewItems();
     const current = this.events.findLastIndex(({ t }) => t <= time + 1e-6);
     this.items[current]?.style.setProperty("--progress", `${100 * this.#progress(current, time)}%`);
     if (current === this.current) return;
@@ -40,7 +47,7 @@ class EventTimeline {
   /** Share of the way from event `index` to the next one. */
   #progress(index, time) {
     const start = this.events[index].t;
-    const end = this.events[index + 1]?.t ?? this.duration;
+    const end = this.events[index + 1]?.t ?? this.recording.duration;
     return end > start ? clamp((time - start) / (end - start), 0, 1) : 1;
   }
 

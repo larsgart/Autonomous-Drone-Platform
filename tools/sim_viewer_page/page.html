@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Simulation replay</title>
+<title>{{TITLE}} replay</title>
 <style>
 {{STYLE}}
 </style>
 </head>
 <body>
 <nav id="runs">
-  <h1>Simulation</h1>
+  <h1>{{TITLE}}</h1>
   <div id="scenarios"></div>
 </nav>
 <main>
@@ -25,6 +25,7 @@
   <div id="stage">
     <canvas id="view" aria-label="3D view of the drone"></canvas>
     <div id="status" role="status"></div>
+    <div id="problem" role="alert"></div>
     <div id="arrows"></div>
     <div id="instruments"></div>
   </div>

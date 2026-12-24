@@ -45,7 +45,8 @@ ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
 | `models/rx.py` | Non-blocking iBUS reader. |
 | `models/esc_bridge.py` | SPI client for the XIAO firmware. |
 | `models/zed.py` | pyzed adapter. |
-| `tools/` | `check_lqr.py`, `motor_spin_check.py`, `verify_zed.py`, `sim_viewer.py`, `gen_crc_table.py`. |
+| `models/telemetry.py` | Reports every tick to `tools/flight_recorder.py`, the process that writes the log and serves the live view. |
+| `tools/` | `check_lqr.py`, `motor_spin_check.py`, `verify_zed.py`, `sim_viewer.py`, `live_demo.py`, `gen_crc_table.py`. |
 
 Internals, conventions and known hazards: [CONTEXT.md](CONTEXT.md).
 
@@ -94,6 +95,8 @@ uv run python tools/sim_viewer.py --open              # all scenarios
 uv run python tools/sim_viewer.py --only wind flip    # just these
 ```
 
+`--log Logs/flight_<time>.csv` replays the log of a real flight instead.
+
 Scenarios live in `tools/sim_scenarios.py`. The simulator has no sensor noise,
 uses placeholder airframe constants and shares its motor layout with the
 controller, so it cannot reveal wrong wiring: only the bench procedure can.
@@ -120,7 +123,8 @@ Props off throughout. Each step's procedure is printed by the tools from
 5. Measure mass, inertia, arm length and hover throttle; update
    `models/config.py`; rerun step 1.
 6. `uv run python drone.py --dry-run`: full loop with ZED and RC, arming and
-   failsafes, no motor output.
+   failsafes, no motor output. Add `--live` and carry the drone around by hand:
+   the drone on screen must move, turn and tilt the same way.
 
 First hovers tethered.
 
@@ -142,7 +146,16 @@ uv run python drone.py
   bridge reporting itself disarmed, or any exception in the loop. Re-arm by
   switching off and on again.
 - No landing detection: switch off after touchdown.
-- Warnings go to the console, the full log to `Logs/`.
+- Warnings go to the console, the full log to `Logs/`. Every run also writes
+  `Logs/flight_<time>.csv`, one row per control tick (about 6 MB per minute).
+
+### Live view
+
+`uv run python drone.py --live` serves the 3D view on port 8000. Open the
+printed address in a browser on another machine in the same network. It is
+view-only, but anyone on that network can watch. It shows what the drone
+believes, so camera drift moves the picture too, and it cannot reveal swapped
+motors. Try it without a drone: `uv run python tools/live_demo.py`.
 
 ## Parameters
 

@@ -18,18 +18,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from models import config  # noqa: E402
 from models.estimator import attitude  # noqa: E402
-from models.flight_controller import Phase, stick, sticks_to_setpoint  # noqa: E402
+from models.flight_controller import Phase, stick_positions, sticks_to_setpoint  # noqa: E402
 from models.lqr import Setpoint  # noqa: E402
 from tests.harness import Flight  # noqa: E402
 from tests.sim import QuadSim, quat_axis_angle, quat_mul  # noqa: E402
+from tools.viewer_page import prop_rpm  # noqa: E402
 
 TICKS_PER_SAMPLE = 4  # 200 Hz control loop -> 50 Hz replay
-
-# Prop speed is not simulated: it follows from thrust = Ct * rho * n^2 * D^4.
-# Neither number is measured. 6 inch props are what fits the frame render.
-PROP_DIAMETER = 0.15       # m
-THRUST_COEFFICIENT = 0.11  # Ct, typical for small props
-AIR_DENSITY = 1.225        # kg/m^3
 
 COLUMNS = ("t", "x", "y", "z", "qx", "qy", "qz", "qw",
            "tilt", "phi", "theta", "want_tilt", "want_phi", "want_theta",
@@ -39,19 +34,6 @@ COLUMNS = ("t", "x", "y", "z", "qx", "qy", "qz", "qw",
            "m0", "m1", "m2", "m3", "rpm0", "rpm1", "rpm2", "rpm3", "phase")
 
 SOFT_LANDING = 1.0  # m/s
-
-
-def prop_rpm(thrust):
-    """Prop speed that produces `thrust` (N)."""
-    return 60 * np.sqrt(np.maximum(thrust, 0.0) / (THRUST_COEFFICIENT * AIR_DENSITY * PROP_DIAMETER ** 4))
-
-
-def stick_positions(channels) -> list[float]:
-    """Roll, pitch, throttle and yaw stick, then the arm switch (0 or 1)."""
-    sticks = [stick(channels, *axis) for axis in (
-        (config.CH_ROLL, config.STICK_SIGN_ROLL), (config.CH_PITCH, config.STICK_SIGN_PITCH),
-        (config.CH_THROTTLE, config.STICK_SIGN_THROTTLE), (config.CH_YAW, config.STICK_SIGN_YAW))]
-    return sticks + [float(channels[config.CH_ARM] > config.ARM_SWITCH_ON_US)]
 
 
 class Recorder:

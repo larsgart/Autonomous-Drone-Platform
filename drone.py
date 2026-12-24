@@ -3,6 +3,8 @@ Entry point.
 
     python3 drone.py             fly
     python3 drone.py --dry-run   run the full loop (ZED, RC, arming) without motor output
+    python3 drone.py --live      also serve a live 3D view on port 8000, for a browser
+                                 on another machine; works with --dry-run
 
 Motors are stopped, disarmed and closed on every exit path: normal return,
 exception, Ctrl-C and SIGTERM.
@@ -20,8 +22,11 @@ from pathlib import Path
 
 from models.estimator import PoseTracker, StateEstimator
 from models.flight_controller import FlightController, NullMotorOutput
+from models.telemetry import NullTelemetry, start_recorder
 
 log = logging.getLogger("drone")
+
+LIVE_PORT = 8000
 
 
 @dataclass
@@ -68,6 +73,10 @@ def open_hardware(hw: Hardware, dry_run: bool) -> None:
     hw.tracker.start()
 
 
+def _start_telemetry(live_port: int | None):
+    return start_recorder(Path("Logs") / f"flight_{datetime.now():%Y-%m-%d_%H-%M-%S}.csv", live_port)
+
+
 def _raise_on_sigterm(signum, frame):
     raise SystemExit(f"signal {signum}")
 
@@ -91,13 +100,18 @@ def _setup_logging() -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--dry-run", action="store_true", help="no motor output")
+    parser.add_argument("--live", nargs="?", type=int, const=LIVE_PORT, metavar="PORT",
+                        help=f"serve a live view to the network (default port {LIVE_PORT})")
     args = parser.parse_args(argv)
 
     previous = signal.signal(signal.SIGTERM, _raise_on_sigterm)
     hw = Hardware()
+    telemetry = NullTelemetry()
     try:
+        telemetry = _start_telemetry(args.live)
         open_hardware(hw, args.dry_run)
-        fc = FlightController(StateEstimator(hw.camera, hw.tracker), hw.rc, hw.motors)
+        fc = FlightController(StateEstimator(hw.camera, hw.tracker), hw.rc, hw.motors,
+                              telemetry=telemetry)
         log.info("Starting%s", " (dry run)" if args.dry_run else "")
         fc.run()
         return 0
@@ -109,6 +123,7 @@ def main(argv=None) -> int:
         return 1
     finally:
         hw.close()
+        telemetry.close()
         signal.signal(signal.SIGTERM, previous)
 
 

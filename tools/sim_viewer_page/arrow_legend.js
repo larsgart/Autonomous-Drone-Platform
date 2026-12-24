@@ -2,7 +2,9 @@
 
 class ArrowLegend {
   constructor(parent) {
-    this.rows = VELOCITIES.map(series => this.#addRow(parent, series, sample => worldVelocity(sample, series.prefix)));
+    this.rows = VELOCITIES.map(series => ({
+      ...this.#addRow(parent, series, sample => worldVelocity(sample, series.prefix)), prefix: series.prefix,
+    }));
     this.windRow = this.#addRow(parent, { name: "Wind", color: "--ink" }, windVelocity);
   }
 
@@ -15,11 +17,13 @@ class ArrowLegend {
   }
 
   load(recording) {
+    for (const { element, prefix } of this.rows) element.hidden = !recording.hasVelocity(prefix);
     this.windRow.element.hidden = !recording.hasWind();
   }
 
   draw(sample) {
-    for (const { velocityOf, speed } of [...this.rows, this.windRow]) {
+    for (const { element, velocityOf, speed } of [...this.rows, this.windRow]) {
+      if (element.hidden) continue;
       speed.textContent = `${Math.hypot(...velocityOf(sample)).toFixed(2)} m/s`;
     }
   }

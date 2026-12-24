@@ -181,8 +181,8 @@ def test_pose_tracker_skips_non_finite_poses():
         while len(calls) < 30:
             assert time.monotonic() < deadline
             time.sleep(0.01)
-        v, _ = tracker.latest()
-        assert v == pytest.approx([0, 0, -1.0], abs=0.1)
+        pose = tracker.latest()
+        assert pose.v_heading == pytest.approx([0, 0, -1.0], abs=0.1)
     finally:
         tracker.stop()
 

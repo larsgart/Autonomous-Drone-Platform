@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from models import config
-from tools import sim_scenarios, sim_viewer
+from tools import sim_viewer, viewer_page
 
 
 def column(recording, name):
@@ -98,8 +98,8 @@ def test_wanted_tilt_stays_within_the_limit_and_the_sticks_are_recorded():
 def test_prop_speed_matches_the_thrust_that_holds_hover():
     r = sim_viewer.record("upset")
     rev_per_s = column(r, "rpm0")[-1] / 60
-    thrust = (sim_scenarios.THRUST_COEFFICIENT * sim_scenarios.AIR_DENSITY * rev_per_s ** 2
-              * sim_scenarios.PROP_DIAMETER ** 4)
+    thrust = (viewer_page.THRUST_COEFFICIENT * viewer_page.AIR_DENSITY * rev_per_s ** 2
+              * viewer_page.PROP_DIAMETER ** 4)
     assert 4 * thrust == pytest.approx(config.MASS * config.G, rel=0.01)
 
 

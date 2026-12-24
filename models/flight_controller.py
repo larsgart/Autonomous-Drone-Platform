@@ -15,9 +15,10 @@ import numpy as np
 
 from . import config
 from .estimator import State, StateEstimator
-from .lqr import Setpoint, VelocityController
+from .lqr import Command, Setpoint, VelocityController
 from .mixer import mix
 from .rx import IbusReader
+from .telemetry import NullTelemetry, Tick
 
 log = logging.getLogger(__name__)
 
@@ -93,8 +94,19 @@ def sticks_to_setpoint(channels) -> Setpoint:
     )
 
 
+def stick_positions(channels) -> list[float]:
+    """Roll, pitch, throttle and yaw stick, then the arm switch (0 or 1)."""
+    sticks = [stick(channels, *axis) for axis in (
+        (config.CH_ROLL, config.STICK_SIGN_ROLL), (config.CH_PITCH, config.STICK_SIGN_PITCH),
+        (config.CH_THROTTLE, config.STICK_SIGN_THROTTLE), (config.CH_YAW, config.STICK_SIGN_YAW))]
+    return sticks + [float(channels[config.CH_ARM] > config.ARM_SWITCH_ON_US)]
+
+
 def throttle_us(channels) -> float:
     return oriented_us(channels, config.CH_THROTTLE, config.STICK_SIGN_THROTTLE)
+
+
+NO_COMMAND = Command(0.0, 0.0, 0.0, 0.0)
 
 
 class Phase(enum.Enum):
@@ -106,11 +118,12 @@ class Phase(enum.Enum):
 
 class FlightController:
     def __init__(self, state_source: StateEstimator, rc: IbusReader, motors: MotorOutput,
-                 clock=time.monotonic):
+                 clock=time.monotonic, telemetry=None):
         self.state_source = state_source
         self.rc = rc
         self.motors = motors
         self.clock = clock
+        self.telemetry = telemetry or NullTelemetry()
         self.controller = VelocityController()
         self.period = 1.0 / config.CONTROL_RATE_HZ
         self.phase = Phase.DISARMED
@@ -122,6 +135,7 @@ class FlightController:
         self._state_time = float("-inf")
         self._armed_at = float("-inf")
         self._next_status_check = float("-inf")
+        self._clear_command()
 
     def step(self) -> None:
         now = self.clock()
@@ -129,7 +143,16 @@ class FlightController:
             np.clip(now - self._last_step, 0.0, 2 * self.period))
         self._last_step = now
         self._ticks += 1
+        self._clear_command()
+        self._control(now, dt)
+        self.telemetry.record(Tick(
+            now, dt, self.phase.value, self._state_time == now, self._state, self.rc.age(now), self.rc.channels,
+            self._setpoint, self._want_tilt, self._command, self.controller.z_up, self.speeds))
 
+    def _clear_command(self) -> None:
+        self._setpoint, self._want_tilt, self._command = Setpoint(), (0.0, 0.0), NO_COMMAND
+
+    def _control(self, now: float, dt: float) -> None:
         self.rc.update()
         ch = self.rc.channels
         rc_ok = ch is not None and self.rc.age(now) <= config.RC_TIMEOUT_S
@@ -150,9 +173,9 @@ class FlightController:
                          else "arm switch off")
         elif self.phase is Phase.DISARMED and switch_flipped_on:
             if not state_ok:
-                log.warning("Arming refused: no state estimate")
+                self._refuse_arming("no state estimate")
             elif throttle_us(ch) >= config.THROTTLE_LOW_US:
-                log.warning("Arming refused: throttle not low")
+                self._refuse_arming("throttle not low")
             else:
                 self._arm()
 
@@ -184,6 +207,8 @@ class FlightController:
         if not np.all(np.isfinite([cmd.collective, cmd.roll, cmd.pitch, cmd.yaw])):
             self._disarm(f"non-finite command {cmd}")
             return
+        self._setpoint, self._command = setpoint, cmd
+        self._want_tilt = self.controller.tilt_setpoints(state.v_heading, setpoint)
         self._output(mix(cmd.collective, cmd.roll, cmd.pitch, cmd.yaw))
         if self._ticks % 20 == 0:
             log.debug("state=%s setpoint=%s cmd=%s speeds=%s", state, setpoint, cmd, self.speeds)
@@ -206,6 +231,10 @@ class FlightController:
         self.speeds = list(speeds)
         self.motors.output_speeds(self.speeds)
 
+    def _refuse_arming(self, reason: str) -> None:
+        log.warning("Arming refused: %s", reason)
+        self.telemetry.event(self.clock(), f"Arming refused: {reason}")
+
     def _arm(self) -> None:
         try:
             self.motors.arm()
@@ -213,6 +242,7 @@ class FlightController:
             # e.g. EscBridgeError: the bridge did not confirm. Stay disarmed;
             # a new switch flip retries.
             log.exception("Arming failed")
+            self.telemetry.event(self.clock(), "Arming failed")
             self.motors.disarm()
             return
         log.info("Armed; ESCs settling for %.1f s", config.ESC_ARM_SETTLE_S)
@@ -223,6 +253,7 @@ class FlightController:
 
     def _disarm(self, reason: str) -> None:
         log.warning("Disarmed: %s", reason)
+        self.telemetry.event(self.clock(), f"Disarmed: {reason}")
         self.motors.disarm()
         self.controller.reset()
         self.speeds = [0.0] * 4

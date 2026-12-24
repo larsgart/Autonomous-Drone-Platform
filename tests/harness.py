@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from models import config
-from models.estimator import VelocityEstimator, make_state
+from models.estimator import Pose, VelocityEstimator, attitude, make_state
 from models.flight_controller import FlightController, Phase
 from tests.sim import QuadSim
 
@@ -105,16 +105,17 @@ class SimStateSource:
     def read(self):
         now = self.clock()
         if self.alive and now >= self.next_pose:
-            v = self.velocity.update(self.sim.t, self.sim.pos + self.pose_offset, self.sim.quat)
-            self.pose = (v, now)
+            position = self.sim.pos + self.pose_offset
+            v = self.velocity.update(self.sim.t, position, self.sim.quat)
+            self.pose = Pose(v, now, tuple(position), attitude(self.sim.quat)[2])
             self.next_pose += 1.0 / CAMERA_RATE_HZ
         if self.pose is None:
             return None
-        return make_state(self.sim.quat, self.sim.gyro_raw(), *self.pose)
+        return make_state(self.sim.quat, self.sim.gyro_raw(), *self.pose, imu_time=self.sim.t)
 
 
 class Flight:
-    def __init__(self, sim=None, actuator_period=config.ACTUATOR_PERIOD_S, clock=None, motors=None):
+    def __init__(self, sim=None, actuator_period=config.ACTUATOR_PERIOD_S, clock=None, motors=None, telemetry=None):
         self.sim = sim or QuadSim()
         self.actuator_period = actuator_period
         self._applied = [0.0] * 4
@@ -123,7 +124,7 @@ class Flight:
         self.rc = FakeRC(self.clock)
         self.motors = motors or FakeMotors()
         self.source = SimStateSource(self.sim, self.clock)
-        self.fc = FlightController(self.source, self.rc, self.motors, clock=self.clock)
+        self.fc = FlightController(self.source, self.rc, self.motors, clock=self.clock, telemetry=telemetry)
         self.period = self.fc.period
 
     def run(self, seconds, **sticks):
