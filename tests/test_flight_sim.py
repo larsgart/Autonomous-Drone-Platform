@@ -40,6 +40,20 @@ def test_recovers_from_attitude_disturbance(heading):
     assert f.fc.phase is Phase.FLYING
 
 
+@pytest.mark.parametrize("axis", [(0, 0, 1), (1, 0, 0)], ids=["roll", "pitch"])
+def test_longer_tilt_cutoff_lets_a_flipped_drone_right_itself(monkeypatch, axis):
+    """The other side of TILT_CUTOFF_SAMPLES: 170 deg from hover takes the
+    simulated drone about 0.2 s to get back under the cutoff."""
+    monkeypatch.setattr(config, "TILT_CUTOFF_SAMPLES", round(0.25 * config.CONTROL_RATE_HZ))
+    f = Flight()
+    f.take_off(3.0)
+    f.sim.quat = quat_mul(f.sim.quat, quat_axis_angle(axis, math.radians(170)))
+    f.run(4.0)
+    assert f.fc.phase is Phase.FLYING
+    assert math.degrees(f.sim.tilt()) < 2.0
+    assert f.sim.pos[1] > 1.0
+
+
 @pytest.mark.parametrize("heading", HEADINGS)
 @pytest.mark.parametrize("stick,expect_fwd,expect_right",
                          [(dict(pitch=0.5), 1.0, 0.0), (dict(pitch=-0.5), -1.0, 0.0),

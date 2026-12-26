@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from models import config
+from models.estimator import total_tilt
 from models.flight_controller import stick_positions
 from models.telemetry import COLUMNS, PHASES, RC_CHANNELS
 from tools.viewer_page import prop_rpm
@@ -40,10 +41,6 @@ def quaternion(phi: float, theta: float, psi: float) -> tuple[float, float, floa
     sz, cz = math.sin(-phi / 2), math.cos(phi / 2)
     return (cy * sx * cz + sy * cx * sz, sy * cx * cz - cy * sx * sz,
             cy * cx * sz - sy * sx * cz, cy * cx * cz + sy * sx * sz)
-
-
-def total_tilt(phi: float, theta: float) -> float:
-    return math.acos(max(-1.0, min(1.0, math.cos(phi) * math.cos(theta))))
 
 
 def page_row(row) -> list:

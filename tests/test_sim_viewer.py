@@ -30,7 +30,8 @@ def test_showcase_flies_hard_holds_in_the_wind_and_lands_softly():
 
 
 def test_showcase_2_survives_the_torture_and_restores_the_limits():
-    limits = (config.MAX_TILT, config.MAX_HORIZONTAL_SPEED, config.MAX_CLIMB_RATE, config.MAX_YAW_RATE)
+    limits = (config.MAX_TILT, config.MAX_HORIZONTAL_SPEED, config.MAX_CLIMB_RATE, config.MAX_YAW_RATE,
+              config.TILT_CUTOFF)
     r = sim_viewer.record("showcase-2")
     t, labels = column(r, "t"), {e["label"]: e["t"] for e in r["events"]}
     airborne = (t > 1.0) & (t < labels["Limps home on the bad motor"])
@@ -40,7 +41,8 @@ def test_showcase_2_survives_the_torture_and_restores_the_limits():
     assert abs(np.unwrap(roll)[-1]) / (2 * np.pi) == pytest.approx(3, abs=0.1)
     assert any(label.startswith("Touches down") for label in labels)
     assert column(r, "phase")[-1] == "disarmed"
-    assert limits == (config.MAX_TILT, config.MAX_HORIZONTAL_SPEED, config.MAX_CLIMB_RATE, config.MAX_YAW_RATE)
+    assert limits == (config.MAX_TILT, config.MAX_HORIZONTAL_SPEED, config.MAX_CLIMB_RATE, config.MAX_YAW_RATE,
+                      config.TILT_CUTOFF)
 
 
 def test_wind_scenario_drifts_with_centred_sticks():
@@ -71,17 +73,18 @@ def test_vision_loss_scenario_disarms_then_hits_the_ground():
     assert column(r, "y")[-1] == 0.0
 
 
-def test_flip_scenario_recovers_without_touching_the_ground():
+def test_flip_scenario_is_cut_off_and_falls():
     r = sim_viewer.record("flip")
+    labels = [e["label"] for e in r["events"]]
     assert column(r, "tilt").max() > 150
-    assert column(r, "tilt")[-1] < 2
-    assert column(r, "y").min() > 0
+    assert labels[:2] == ["Knocked upside down", "Disarmed"]
+    assert labels[2].startswith("Hits the ground")
 
 
-def test_stuck_scenario_keeps_driving_the_motors():
+def test_stuck_scenario_stops_the_motors():
     r = sim_viewer.record("stuck")
-    assert column(r, "phase")[-1] == "flying"
-    assert max(column(r, f"m{i}")[-1] for i in range(4)) > 95
+    assert column(r, "phase")[-1] == "disarmed"
+    assert max(column(r, f"m{i}")[-1] for i in range(4)) < 0.1
 
 
 def test_wanted_tilt_stays_within_the_limit_and_the_sticks_are_recorded():

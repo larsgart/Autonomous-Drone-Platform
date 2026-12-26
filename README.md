@@ -135,14 +135,16 @@ uv run python drone.py
 ```
 
 - Arm: throttle low, then flip the CH5 switch from off to on. Arming is
-  refused without a state estimate. Motors stay at zero while the ESCs
+  refused without a state estimate or when tilted more than
+  `MAX_ARMING_TILT`. Motors stay at zero while the ESCs
   initialise (`ESC_ARM_SETTLE_S`), then spin at idle.
 - Throttle above centre takes off. In flight the sticks command velocity in
   the heading frame; centred sticks hold velocity, not position.
   - CH1 roll: right/left speed. CH2 pitch: forward/back speed.
   - CH3 throttle: climb rate. CH4 yaw: yaw rate, stick right = clockwise.
 - Disarm (the drone drops if airborne): switch off, no iBUS frame for
-  `RC_TIMEOUT_S`, stale IMU or camera pose, non-finite controller output, the
+  `RC_TIMEOUT_S`, stale IMU or camera pose, tilt beyond `TILT_CUTOFF`
+  for `TILT_CUTOFF_SAMPLES` IMU samples in a row, non-finite controller output, the
   bridge reporting itself disarmed, or any exception in the loop. Re-arm by
   switching off and on again.
 - No landing detection: switch off after touchdown.

@@ -1,3 +1,5 @@
+import dataclasses
+import math
 import os
 import signal
 
@@ -154,6 +156,88 @@ def test_cannot_arm_without_state():
     f.source.read = lambda: None
     f.flip_arm_switch()
     assert f.fc.phase is Phase.DISARMED
+
+
+def report_attitude(f, phi_deg=0.0, theta_deg=0.0):
+    """From now on the IMU reports this attitude, whatever the simulator does."""
+    real_read = type(f.source).read
+    f.source.read = lambda: dataclasses.replace(
+        real_read(f.source), phi=math.radians(phi_deg), theta=math.radians(theta_deg))
+
+
+def in_phase(phase):
+    f = Flight()
+    if phase is Phase.FLYING:
+        f.take_off()
+    elif phase is Phase.IDLE:
+        f.arm()
+    else:
+        f.flip_arm_switch()
+    assert f.fc.phase is phase
+    return f
+
+
+@pytest.mark.parametrize("phase", [Phase.SETTLING, Phase.IDLE, Phase.FLYING])
+@pytest.mark.parametrize("phi,theta", [(170, 0), (-90, 0), (0, 75), (180, 20), (50, 55)])
+def test_sustained_tilt_disarms(phase, phi, theta):
+    """Inverted counts too, and so do two moderate angles that add up."""
+    f = in_phase(phase)
+    report_attitude(f, phi, theta)
+    before = f.motors.commands
+    for _ in range(config.TILT_CUTOFF_SAMPLES - 1):
+        f.fc.step()
+    assert f.fc.phase is phase
+    f.fc.step()
+    assert f.fc.phase is Phase.DISARMED
+    assert f.motors.calls[-1] == "disarm" and not f.motors.armed
+    assert f.motors.commands - before == config.TILT_CUTOFF_SAMPLES
+
+
+def test_tilt_below_the_cutoff_keeps_flying():
+    f = in_phase(Phase.FLYING)
+    report_attitude(f, phi_deg=60)
+    for _ in range(5 * config.TILT_CUTOFF_SAMPLES):
+        f.fc.step()
+    assert f.fc.phase is Phase.FLYING
+
+
+def test_a_level_sample_restarts_the_tilt_count():
+    f = in_phase(Phase.FLYING)
+    for _ in range(3):
+        report_attitude(f, phi_deg=170)
+        for _ in range(config.TILT_CUTOFF_SAMPLES - 1):
+            f.fc.step()
+        report_attitude(f)
+        f.fc.step()
+    assert f.fc.phase is Phase.FLYING
+
+
+def test_reused_imu_samples_do_not_advance_the_tilt_count():
+    f = in_phase(Phase.FLYING)
+    report_attitude(f, phi_deg=170)
+    tilted_read = f.source.read
+    f.fc.step()                                  # one bad sample...
+    f.source.read = lambda: None                 # ...reused while the IMU is late
+    for _ in range(2 * config.TILT_CUTOFF_SAMPLES):
+        f.fc.step()
+    assert f.fc.phase is Phase.FLYING
+    f.source.read = tilted_read                  # and it still counts
+    for _ in range(config.TILT_CUTOFF_SAMPLES - 1):
+        f.fc.step()
+    assert f.fc.phase is Phase.DISARMED
+
+
+def test_arming_on_a_slope_is_refused():
+    f = Flight()
+    f.run(0.1)
+    report_attitude(f, phi_deg=8, theta_deg=8)   # 11.3 deg in total
+    f.flip_arm_switch()
+    assert f.fc.phase is Phase.DISARMED and "arm" not in f.motors.calls
+    report_attitude(f, phi_deg=5)
+    f.run(0.1, throttle=-1.0, arm=True)          # level again: still needs a new flip
+    assert f.fc.phase is Phase.DISARMED
+    f.flip_arm_switch()
+    assert f.fc.phase is Phase.SETTLING
 
 
 def test_non_finite_command_disarms():

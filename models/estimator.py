@@ -48,6 +48,11 @@ class State:
     heading: float = 0.0    # rad, psi of the camera pose; the IMU's own psi can differ
     imu_time: float = 0.0   # s, sensor clock
 
+    @property
+    def tilt(self) -> float:
+        """Angle between body up and world up, rad in [0, pi]."""
+        return total_tilt(self.phi, self.theta)
+
 
 class Pose(NamedTuple):
     """The newest camera pose, as PoseTracker publishes it."""
@@ -79,6 +84,11 @@ def attitude(quat) -> tuple[float, float, float]:
     theta = math.atan2(R[1, 2], math.hypot(R[0, 2], R[2, 2]))
     phi = -math.atan2(R[1, 0], R[1, 1])
     return phi, theta, psi
+
+
+def total_tilt(phi: float, theta: float) -> float:
+    """Angle between body up and world up, also past 90 degrees."""
+    return math.acos(max(-1.0, min(1.0, math.cos(phi) * math.cos(theta))))
 
 
 def world_to_heading(v_world, psi: float) -> np.ndarray:

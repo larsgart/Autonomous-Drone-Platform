@@ -67,13 +67,15 @@ at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
 `THROTTLE_TAKEOFF_US`).
 
 - Arming needs a fresh off-to-on flip of the arm switch, throttle below
-  `THROTTLE_LOW_US` and a valid state estimate. While RC is missing the switch
+  `THROTTLE_LOW_US`, a valid state estimate and total tilt of at most
+  `MAX_ARMING_TILT`. While RC is missing the switch
   counts as on, so a switch on at boot or after an RC failsafe must be seen
   off first. If `EscBridge.arm()` does not read back armed, the loop logs it,
   sends a disarm and stays `DISARMED`.
 - Disarm on: switch off; no valid iBUS frame for `RC_TIMEOUT_S`; no new IMU
   sample (timestamp not advancing) for `IMU_TIMEOUT_S`; no camera pose for
-  `POSE_TIMEOUT_S`; a non-finite controller output; the bridge reading
+  `POSE_TIMEOUT_S`; total tilt above `TILT_CUTOFF` for `TILT_CUTOFF_SAMPLES`
+  new IMU samples in a row (reused samples do not count); a non-finite controller output; the bridge reading
   disarmed twice in a row (polled every `BRIDGE_STATUS_PERIOD_S`; replies have
   no CRC). Late inputs inside those timeouts reuse the last good value.
 - Every armed tick sends exactly one watchdog-feeding command (speeds or
@@ -126,6 +128,11 @@ Control:
 - No horizontal velocity integrator: about 12 % steady-state velocity
   shortfall in the simulator with drag.
 - No position hold and no landing detection.
+- The tilt cutoff also drops a drone that is knocked over in the air and could
+  have righted itself. In the simulator a 170 deg flip at 3 m stays above
+  65 deg for about 0.19 s and costs about 1 m of height;
+  `TILT_CUTOFF_SAMPLES` is deliberately shorter, to stop the props soon after a
+  crash.
 - Camera assumed level and facing the nose.
 - Narrow stability margin against the placeholder constants
   (`test_stability_envelope_under_authority_mismatch` in

@@ -160,9 +160,10 @@ def fly_showcase() -> Recorder:
 
 @contextmanager
 def flight_limits(tilt_deg: float, speed: float, climb: float, yaw_deg: float):
-    """Raise the pilot's limits of models/config.py for one flight."""
+    """Raise the pilot's limits of models/config.py for one flight, and switch
+    off the tilt cutoff: rolls and tumbles would disarm the drone."""
     raised = {"MAX_TILT": math.radians(tilt_deg), "MAX_HORIZONTAL_SPEED": speed,
-              "MAX_CLIMB_RATE": climb, "MAX_YAW_RATE": math.radians(yaw_deg)}
+              "MAX_CLIMB_RATE": climb, "MAX_YAW_RATE": math.radians(yaw_deg), "TILT_CUTOFF": math.inf}
     normal = {name: getattr(config, name) for name in raised}
     for name, value in raised.items():
         setattr(config, name, value)
@@ -358,8 +359,8 @@ SCENARIOS = {
     "showcase": Scenario("Showcase flight",
                          "Full-stick flying, wind, a shove and a landing in one go.", fly_showcase),
     "showcase-2": Scenario("Showcase flight II",
-                           "Pure torture, with the pilot's limits raised to 8 m/s, 50° of tilt and 180°/s of yaw. "
-                           "The controller's gains are unchanged.", fly_showcase_2),
+                           "Pure torture, with the pilot's limits raised to 8 m/s, 50° of tilt and 180°/s of yaw, "
+                           "and the tilt cutoff switched off. The controller's gains are unchanged.", fly_showcase_2),
     "takeoff": Scenario("Arm and take off",
                         "The motors stay at zero while the ESCs settle, idle, then climb.", fly_takeoff),
     "sticks": Scenario("Fly with the sticks",
@@ -377,9 +378,9 @@ SCENARIOS = {
                             "After 0.25 s without a camera pose the loop disarms in the air.",
                             fly_vision_loss),
     "flip": Scenario("Knocked upside down",
-                     "In open air, with perfect sensing, it rights itself.", fly_flip),
+                     "The tilt cutoff disarms it in the air before it can right itself, so it falls.", fly_flip),
     "stuck": Scenario("Stuck upside down",
-                      "After a crash there is no tilt cutoff, so two motors go to full power.", fly_stuck),
+                      "After a crash the tilt cutoff stops the motors.", fly_stuck),
     "bad-model": Scenario("Airframe differs from the model",
                           "Slower motors and more thrust response than the gains were designed for.",
                           fly_bad_model),

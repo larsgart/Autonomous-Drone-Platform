@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import math
 import time
 from typing import Protocol
 
@@ -133,6 +134,7 @@ class FlightController:
         self._ticks = 0
         self._state: State | None = None
         self._state_time = float("-inf")
+        self._tilted_samples = 0  # consecutive new IMU samples beyond TILT_CUTOFF
         self._armed_at = float("-inf")
         self._next_status_check = float("-inf")
         self._clear_command()
@@ -159,6 +161,7 @@ class FlightController:
         fresh = self.state_source.read()
         if fresh is not None:
             self._state, self._state_time = fresh, now
+            self._tilted_samples = self._tilted_samples + 1 if fresh.tilt > config.TILT_CUTOFF else 0
         state = self._state  # a late IMU sample reuses the last one, within IMU_TIMEOUT_S
         state_ok = (state is not None and now - self._state_time <= config.IMU_TIMEOUT_S
                     and now - state.pose_time <= config.POSE_TIMEOUT_S)
@@ -171,11 +174,15 @@ class FlightController:
         if self.phase is not Phase.DISARMED and not (rc_ok and state_ok and switch_on):
             self._disarm("RC lost" if not rc_ok else "state estimate lost" if not state_ok
                          else "arm switch off")
+        elif self.phase is not Phase.DISARMED and self._tilted_samples >= config.TILT_CUTOFF_SAMPLES:
+            self._disarm(f"tilted {math.degrees(state.tilt):.0f} deg")
         elif self.phase is Phase.DISARMED and switch_flipped_on:
             if not state_ok:
                 self._refuse_arming("no state estimate")
             elif throttle_us(ch) >= config.THROTTLE_LOW_US:
                 self._refuse_arming("throttle not low")
+            elif state.tilt > config.MAX_ARMING_TILT:
+                self._refuse_arming(f"tilted {math.degrees(state.tilt):.0f} deg")
             else:
                 self._arm()
 

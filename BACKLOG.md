@@ -14,36 +14,9 @@ Rules that apply to every item:
 - Every armed tick must still send exactly one watchdog-feeding command.
 - Numbers proposed below are starting points, not measured values.
 
-Suggested order: 1, bench checklist, airframe measurements, 7, then the
-rest. Item 8 must be settled before any untethered flight.
+Suggested order: bench checklist, airframe measurements, 7, then the rest. Item 8 must be settled before any untethered flight.
 
 ## Low-hanging fruit
-
-### 1. Tilt cutoff
-
-**Problem.** `FlightController.step()` has no attitude limit. *Simulated*:
-held at 170 deg of roll, the loop stayed in `FLYING` with motors at
-`[5, 5, 100, 100]` %; at 90 deg, `[5, 5, 61.8, 61.8]` %. After a crash or flip
-the props keep driving until the pilot hits the arm switch.
-
-**Change.**
-- Total tilt is `acos(cos(theta) * cos(phi))`, which is correct past 90 deg
-  under the decomposition in `models/config.py`. Do not threshold `phi` and
-  `theta` separately.
-- Disarm in `SETTLING`, `IDLE` and `FLYING` once tilt stays above about 65 deg
-  for a few consecutive *fresh* IMU samples (about 5). Reused stale samples
-  must not advance the count.
-- Trade-off: *simulated*, a drone knocked to 170 deg at 3 m rights itself
-  (`flip` in `tools/sim_scenarios.py`), and this cutoff would turn that into a
-  fall. The sustained-tilt delay decides which wins: a crash on the ground
-  (`stuck`) never levels, a mid-air upset does. Pick the delay with Lars.
-- Refuse to arm above about 10 deg of tilt, with a log warning like the other
-  arming refusals.
-- `MAX_TILT` is 20 deg per axis, so normal flight stays far below the cutoff.
-
-**Tests** (`tests/test_safety.py`): sustained tilt disarms, including inverted;
-one bad sample does not; arming on a slope is refused; the 20 deg upset tests
-in `tests/test_flight_sim.py` still recover.
 
 ### 3. Horizontal velocity integrator
 

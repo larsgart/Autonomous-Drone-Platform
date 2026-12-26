@@ -121,6 +121,13 @@ MAX_CLIMB_RATE = 1.0                # m/s at full throttle stick
 MAX_YAW_RATE = math.radians(30)     # rad/s at full yaw stick
 MAX_TILT = math.radians(20)         # bound on commanded roll/pitch
 HOVER_CORRECTION_LIMIT = 30.0       # % the vertical integrator may add/remove
+MAX_ARMING_TILT = math.radians(10)  # total tilt above which arming is refused
+# Disarm once total tilt exceeds TILT_CUTOFF for this many new IMU samples in
+# a row (5 is 25 ms if every tick has one). Few: the props stop soon after a
+# crash. Many: a drone knocked over in the air has time to right itself, which
+# in the simulator takes up to about 0.2 s.
+TILT_CUTOFF = math.radians(65)
+TILT_CUTOFF_SAMPLES = 5
 
 # --------------------------------------------------------------------------
 # Timing
