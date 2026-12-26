@@ -365,7 +365,7 @@ SCENARIOS = {
     "weak-motors": Scenario("Hold with weak motors",
                             "Both left motors run 5 % weak. The drone drifts briefly until the tilt trim cancels it.", fly_weak_motors),
     "pose-jump": Scenario("Camera position jump",
-                          "The tracker relocalises. The controller chases a speed that isn't real.",
+                          "The tracker relocalises. The estimator rejects the jump, so the drone holds still.",
                           fly_pose_jump),
     "vision-loss": Scenario("Camera tracking lost",
                             "After 0.25 s without a camera pose the loop disarms in the air.",

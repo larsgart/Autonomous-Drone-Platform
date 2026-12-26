@@ -3,7 +3,8 @@ State estimation: ZED measurements -> State, in the frames of models.config.
 
 Attitude and body rates come from the IMU on every control tick. Velocity comes
 from camera poses, which arrive at frame rate on a background thread
-(PoseTracker), are differentiated, low-pass filtered and published.
+(PoseTracker), are differentiated, low-pass filtered and published. Poses that
+jump are rejected, so they age like missing ones.
 """
 
 from __future__ import annotations
@@ -108,23 +109,27 @@ def body_rates(gyro_raw) -> tuple[float, float, float]:
 
 
 class VelocityEstimator:
-    """Finite-difference velocity on pose timestamps, first-order low-pass."""
+    """Finite-difference velocity on pose timestamps, first-order low-pass.
+    Steps faster than MAX_POSE_SPEED are tracking jumps and are rejected."""
 
     def __init__(self, cutoff_hz: float = config.VELOCITY_FILTER_CUTOFF_HZ):
         self._tau = 1.0 / (2 * math.pi * cutoff_hz)
         self._last = None
         self.v_world = np.zeros(3)
 
-    def update(self, t: float, position, quat) -> np.ndarray:
-        """Feed one pose; return the filtered velocity in the heading frame."""
+    def update(self, t: float, position, quat) -> np.ndarray | None:
+        """Feed one pose; return the filtered velocity in the heading frame, or
+        None if the pose is rejected: it jumped, or its timestamp did not
+        advance. The next pose is then measured from the rejected one."""
         position = np.asarray(position, dtype=float)
-        if self._last is not None:
-            t0, p0 = self._last
-            dt = t - t0
-            if dt > 0:
-                alpha = dt / (self._tau + dt)
-                self.v_world = self.v_world + alpha * ((position - p0) / dt - self.v_world)
-        self._last = (t, position)
+        last, self._last = self._last, (t, position)
+        if last is not None:
+            dt = t - last[0]
+            step = position - last[1]
+            if dt <= 0 or np.linalg.norm(step) > config.MAX_POSE_SPEED * dt:
+                return None
+            alpha = dt / (self._tau + dt)
+            self.v_world = self.v_world + alpha * (step / dt - self.v_world)
         return world_to_heading(self.v_world, attitude(quat)[2])
 
 
@@ -163,16 +168,20 @@ class PoseTracker:
                 sample = None
             if sample is not None and not all(np.all(np.isfinite(x)) for x in sample):
                 sample = None  # would poison the velocity filter for good
-            if sample is None:
+            v = None
+            if sample is not None:
+                v = self._velocity.update(*sample)
+                if v is None and failures == 0:
+                    log.warning("Camera pose rejected: it jumped or its timestamp did not advance")
+            if v is None:
                 # Stale poses are caught by the controller's timeout. A grab
                 # that fails at once must not spin and starve the control loop.
                 failures += 1
                 self._stop.wait(config.POSE_RETRY_S)
                 continue
             if failures:
-                log.warning("Pose tracking back after %d failed grabs", failures)
+                log.warning("Pose tracking back after %d failed grabs or rejected poses", failures)
                 failures = 0
-            v = self._velocity.update(*sample)
             _, position, quat = sample
             pose = Pose(v, self._clock(), tuple(position), attitude(quat)[2])
             with self._lock:

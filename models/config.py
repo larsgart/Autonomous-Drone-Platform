@@ -68,6 +68,13 @@ GYRO_IN_DEG_PER_S = True
 # at init, like the orientation quaternion.
 GYRO_TO_BODY = np.eye(3)
 
+# ZED camera. Names are from pyzed; both exist in every SDK from 3.8 to 5.6.
+# The SDK defaults differ: the depth mode is NEURAL from 5.0 on, which is
+# heavier. Depth only serves the pose tracking (GEN_1 tracking needs some).
+ZED_RESOLUTION = "HD720"
+ZED_FPS = 60                    # HD720 runs at 15, 30 or 60; others are rounded silently
+ZED_DEPTH_MODE = "PERFORMANCE"
+
 # Stick directions on the transmitter: +1 means the channel value rises when
 # the stick moves the named way.
 STICK_SIGN_ROLL = +1      # CH1 high = stick right
@@ -146,6 +153,11 @@ POSE_TIMEOUT_S = 0.25               # no camera pose for this long -> disarm
 POSE_RETRY_S = 0.01                 # pose thread pause after a failed or invalid grab
 IMU_TIMEOUT_S = 0.05                # no valid IMU reading for this long -> disarm
 VELOCITY_FILTER_CUTOFF_HZ = 8.0     # low-pass on camera finite-difference velocity
+# A camera step faster than this is a tracking jump, not motion, and is
+# rejected. Sticks ask for about 3 m/s at most and recovering from a flip
+# reaches about 5; the wildest simulated flight reaches 8.3. At 60 Hz it
+# catches jumps above 0.17 m.
+MAX_POSE_SPEED = 10.0               # m/s
 ACTUATOR_PERIOD_S = 0.020           # ESC PWM update (50 Hz firmware); sim holds commands this long
 ESC_ARM_SETTLE_S = 3.0              # zero throttle after arm() before ESCs respond
 BRIDGE_STATUS_PERIOD_S = 0.1        # while armed, read back the bridge's arm status this often
@@ -218,6 +230,17 @@ def hardware_checks() -> list[HardwareCheck]:
             MOTOR_TOOL,
             "Last step of the same run: the tool stops sending commands while armed and checks "
             "that the bridge disarms and zeroes the motors by itself."),
+        HardwareCheck(
+            "ZED_RESOLUTION / ZED_FPS / ZED_DEPTH_MODE",
+            (ZED_RESOLUTION, ZED_FPS, ZED_DEPTH_MODE), ZED_TOOL,
+            f"The tool prints the SDK version and the measured frame rate: expect about "
+            f"{ZED_FPS} fps, steady. The names were checked against pyzed 3.8 to 5.6 only. "
+            f"Lower: the camera is not on USB 3, does not support the mode, or the Jetson "
+            f"cannot keep up."),
+        HardwareCheck(
+            "MAX_POSE_SPEED", MAX_POSE_SPEED, ZED_TOOL,
+            "Carry the drone around quickly, then hold it still over textured and plain "
+            "floors: no 'Camera pose rejected' warnings."),
         HardwareCheck(
             "GYRO_IN_DEG_PER_S", GYRO_IN_DEG_PER_S, ZED_TOOL,
             f"Raw gyro is treated as {rate_unit}. Turn the drone ~90 deg in ~1 s by hand: "

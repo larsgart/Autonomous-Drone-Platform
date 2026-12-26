@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import config
+
 
 class ZedCamera:
     def __init__(self):
@@ -15,14 +17,17 @@ class ZedCamera:
         self._sl = sl
         self._cam = sl.Camera()
         init = sl.InitParameters()
-        init.camera_resolution = sl.RESOLUTION.HD720
+        init.camera_resolution = getattr(sl.RESOLUTION, config.ZED_RESOLUTION)
+        init.camera_fps = config.ZED_FPS
+        init.depth_mode = getattr(sl.DEPTH_MODE, config.ZED_DEPTH_MODE)
         init.coordinate_system = sl.COORDINATE_SYSTEM.RIGHT_HANDED_Y_UP  # see models.config
         init.coordinate_units = sl.UNIT.METER
         err = self._cam.open(init)
         if err != sl.ERROR_CODE.SUCCESS:
             raise RuntimeError(f"ZED open failed: {err}")
-        err = self._cam.enable_positional_tracking(
-            sl.PositionalTrackingParameters(_init_pos=sl.Transform()))
+        tracking = sl.PositionalTrackingParameters(_init_pos=sl.Transform())
+        tracking.enable_area_memory = False  # it relocalises, which makes the pose jump
+        err = self._cam.enable_positional_tracking(tracking)
         if err != sl.ERROR_CODE.SUCCESS:
             self._cam.close()
             raise RuntimeError(f"ZED positional tracking failed: {err}")
@@ -50,6 +55,10 @@ class ZedCamera:
         quat = np.array(imu.get_pose().get_orientation().get())
         gyro = np.array(imu.get_angular_velocity())
         return t, quat, gyro
+
+    def describe(self) -> str:
+        """SDK version and measured frame rate, for the bench check."""
+        return f"ZED SDK {self._cam.get_sdk_version()}, {self._cam.get_current_fps():.1f} fps"
 
     def close(self) -> None:
         if self._cam.is_opened():

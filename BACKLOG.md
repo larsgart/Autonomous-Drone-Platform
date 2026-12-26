@@ -36,27 +36,13 @@ props off: the pulses are made in an interrupt handler, so check jitter.
 
 DShot (item 6) would replace this.
 
-### 5. Explicit ZED settings
+### 5. Jetson load with the ZED settings
 
-**Problem.** `models/zed.py` leaves frame rate, depth mode and area memory at
-SDK defaults, which vary between SDK versions. Area memory can relocalise and
-jump the pose, and velocity is a finite difference of position. *Simulated*: a
-sideways 1 m jump gave 11 deg of tilt and 0.17 m of displacement; a 0.3 m
-vertical jump moved the drone up to 0.31 m.
-
-**Change.**
-- Set `camera_fps`, `depth_mode` and `enable_area_memory=False` explicitly.
-  Check names and defaults against the docs for the SDK version installed on
-  the Jetson.
-- In `VelocityEstimator`, reject physically impossible steps. Re-seed the last
-  position after a rejection, or every later step will look like a jump. Do
-  not publish a rejected pose as fresh, so that `POSE_TIMEOUT_S` still catches
-  a tracker that jumps continuously.
-- Measure loop timing and GPU load on the Jetson afterwards.
-
-**Tests** (`tests/test_estimator.py`): one jump leaves velocity nearly
-unchanged; normal motion at full speed is not rejected; continuous jumps time
-out.
+The camera settings are explicit now (`ZED_*` in `models/config.py`, area
+memory off) but have not run on the Jetson. Record the SDK version, then
+measure loop timing and GPU load in `drone.py --dry-run` at 60 fps. On SDK 5
+`PERFORMANCE` depth is deprecated; there GEN_3 tracking works without depth
+(`DEPTH_MODE.NONE`), which should cost less.
 
 ### 6. Repo hygiene and open branches
 

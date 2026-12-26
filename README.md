@@ -118,7 +118,7 @@ Props off throughout. Each step's procedure is printed by the tools from
 3. `uv run python tools/motor_spin_check.py` (battery connected): firmware
    version, wiring map, prop spin directions, command watchdog. Options:
    `--percent`, `--seconds`. Probe the ESC pulses with a scope during this run.
-4. `uv run python tools/verify_zed.py`: gyro units and axes, attitude and
+4. `uv run python tools/verify_zed.py`: ZED frame rate, gyro units and axes, attitude and
    velocity signs, stick directions, arm switch, receiver failsafe.
 5. Measure mass, inertia, arm length and hover throttle; update
    `models/config.py`; rerun step 1.

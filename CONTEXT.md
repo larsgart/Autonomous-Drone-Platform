@@ -90,7 +90,10 @@ at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
 - Any exception in the loop (SPI or ZED error) ends `drone.py`; the shutdown
   path disarms. Fail-stop: in the air the drone drops.
 - The pose thread waits `POSE_RETRY_S` after a failed grab and drops
-  non-finite poses.
+  non-finite poses, poses whose timestamp does not advance and poses that
+  moved faster than `MAX_POSE_SPEED` since the previous one. The next pose is
+  measured from the dropped one, so a single jump costs one frame and a
+  tracker that keeps jumping runs into `POSE_TIMEOUT_S`.
 - Battery and current telemetry feed no failsafe (the readings are wrong).
 
 ## MCU protocol
@@ -123,6 +126,9 @@ rather than fail. Renumbering a firmware command must fail this test.
 - ZED threading (grab on the pose thread, sensors on the control thread),
   and that the IMU timestamp repeats rather than the SDK blocking when no
   newer sample exists: the IMU staleness check relies on it.
+- The ZED SDK version on the Jetson is not recorded. The settings (`ZED_*` in
+  `models/config.py`, area memory off) use names found in pyzed 3.8 to 5.6;
+  none has run on a camera.
 - 200 Hz loop timing on the Jetson; the Jetson setup steps in the README.
 - Receiver behaviour on link loss.
 
@@ -142,6 +148,10 @@ Control:
   65 deg for about 0.19 s and costs about 1 m of height;
   `TILT_CUTOFF_SAMPLES` is deliberately shorter, to stop the props soon after a
   crash.
+- Pose jumps too small or too slow for `MAX_POSE_SPEED` still look like
+  motion: under 0.17 m between frames at 60 Hz, more after dropped frames
+  (1 m after 0.1 s). A jump in heading alone is not checked. With area memory
+  off the position drifts, which only affects the reported position.
 - Camera assumed level and facing the nose.
 - Narrow stability margin against the placeholder constants
   (`test_stability_envelope_under_authority_mismatch` in

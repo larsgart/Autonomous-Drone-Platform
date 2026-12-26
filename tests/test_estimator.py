@@ -7,6 +7,8 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from models import config
+from models.flight_controller import Phase
+from tests.harness import Flight
 from models.estimator import (PoseTracker, StateEstimator, VelocityEstimator, attitude,
                               body_rates, make_state, world_to_heading)
 
@@ -79,6 +81,87 @@ def test_velocity_estimator_converges_and_rotates_with_pose_heading():
         t = i / 60
         v = est.update(t, [-t, 1.0, 0.0], quat)
     assert v == pytest.approx([0, 0, -1.0], abs=1e-3)
+
+
+LEVEL = np.array([0, 0, 0, 1.0])
+FRAME = 1 / 60
+
+
+def feed(est, velocity, frames=60, t=0.0, start=(0.0, 0.0, 0.0)):
+    """Poses at 60 Hz moving at `velocity`; none may be rejected."""
+    for i in range(1, frames + 1):
+        position = np.asarray(start) + np.asarray(velocity) * i * FRAME
+        assert est.update(t + i * FRAME, position, LEVEL) is not None
+    return t + frames * FRAME, position
+
+
+@pytest.mark.parametrize("jump", [(1.0, 0, 0), (0, 0.3, 0), (0, -0.3, 0)])
+def test_one_pose_jump_leaves_velocity_unchanged(jump):
+    est = VelocityEstimator()
+    velocity = np.array([1.0, 0.2, -0.5])
+    t, position = feed(est, velocity)
+    before = est.v_world
+    position = position + velocity * FRAME + jump
+    assert est.update(t + FRAME, position, LEVEL) is None
+    assert est.v_world == pytest.approx(before)
+    feed(est, velocity, t=t + FRAME, start=position)  # measured from the jumped position
+    assert est.v_world == pytest.approx(velocity, abs=1e-3)
+
+
+def test_fast_flight_is_not_a_jump():
+    """The fastest scenario, showcase-2, reaches 8.3 m/s."""
+    velocity = [8.5 * 0.8, 0.0, -8.5 * 0.6]
+    est = VelocityEstimator()
+    feed(est, velocity)
+    assert est.v_world == pytest.approx(velocity, abs=1e-2)
+
+
+def test_dropped_frames_are_not_a_jump():
+    est = VelocityEstimator()
+    t, position = feed(est, [2.0, 0, 0])
+    gap = 0.2  # 0.4 m at once, but at 2 m/s
+    assert est.update(t + gap, position + [2.0 * gap, 0, 0], LEVEL) is not None
+
+
+@pytest.mark.parametrize("dt", [0.0, -0.5])
+def test_pose_timestamp_must_advance(dt):
+    est = VelocityEstimator()
+    t, position = feed(est, [1.0, 0, 0])
+    before = est.v_world
+    assert est.update(t + dt, position, LEVEL) is None
+    assert est.v_world == pytest.approx(before)
+    feed(est, [1.0, 0, 0], t=t + dt, start=position)  # a clock that went back recovers
+
+
+@pytest.mark.parametrize("jump", [(1.0, 0, 0), (0, 0.3, 0)])
+def test_pose_jump_in_flight_barely_moves_the_drone(jump):
+    f = Flight()
+    f.take_off()
+    start = f.sim.pos.copy()
+    f.source.pose_offset += jump
+    for _ in range(40):
+        f.run(0.05)
+        assert math.degrees(f.sim.tilt()) < 1.0
+        assert np.linalg.norm(f.sim.pos - start) < 0.05
+    assert f.fc.phase is Phase.FLYING
+
+
+def test_continuous_pose_jumps_disarm():
+    f = Flight()
+    f.take_off()
+    read, sign = f.source.read, [1]
+
+    def jumping_read():
+        if f.clock() >= f.source.next_pose:
+            sign[0] = -sign[0]
+            f.source.pose_offset[0] = 0.5 * sign[0]
+        return read()
+
+    f.source.read = jumping_read
+    f.run(config.POSE_TIMEOUT_S - 0.05)
+    assert f.fc.phase is Phase.FLYING
+    f.run(0.1)
+    assert f.fc.phase is Phase.DISARMED
 
 
 def test_make_state_rejects_non_finite_inputs():
@@ -183,6 +266,35 @@ def test_pose_tracker_skips_non_finite_poses():
             time.sleep(0.01)
         pose = tracker.latest()
         assert pose.v_heading == pytest.approx([0, 0, -1.0], abs=0.1)
+    finally:
+        tracker.stop()
+
+
+def test_pose_tracker_does_not_publish_jumps(caplog):
+    cam = FakeCamera()
+    real_grab = cam.grab_pose
+    jumping = threading.Event()
+
+    def grab():
+        t, pos, quat = real_grab()
+        if jumping.is_set():
+            pos = pos + [round(t * 60) % 2, 0, 0]
+        return t, pos, quat
+
+    cam.grab_pose = grab
+    tracker = PoseTracker(cam)
+    tracker.start()
+    try:
+        time.sleep(0.1)
+        jumping.set()
+        time.sleep(0.05)
+        stale = tracker.latest()
+        time.sleep(0.1)
+        assert tracker.latest() is stale
+        assert len(caplog.records) == 1  # one warning, not one per frame
+        jumping.clear()
+        time.sleep(0.1)
+        assert tracker.latest().time > stale.time
     finally:
         tracker.stop()
 

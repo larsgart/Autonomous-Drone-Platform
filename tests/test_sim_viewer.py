@@ -60,10 +60,11 @@ def test_low_throttle_is_no_command_until_flying():
     assert column(r, "sp_up")[flying].max() > 0
 
 
-def test_camera_jump_fools_the_estimate_not_the_drone():
+def test_camera_jump_fools_neither_the_estimate_nor_the_drone():
     r = sim_viewer.record("pose-jump")
-    assert np.abs(column(r, "est_right")).max() > 5
-    assert np.abs(column(r, "v_right")).max() < 1
+    assert np.abs(column(r, "est_right")).max() < 0.05
+    assert np.abs(column(r, "v_right")).max() < 0.05
+    assert column(r, "phase")[-1] == "flying"
 
 
 def test_vision_loss_scenario_disarms_then_hits_the_ground():

@@ -109,7 +109,8 @@ class SimStateSource:
         if self.alive and now >= self.next_pose:
             position = self.sim.pos + self.pose_offset
             v = self.velocity.update(self.sim.t, position, self.sim.quat)
-            self.pose = Pose(v, now, tuple(position), attitude(self.sim.quat)[2])
+            if v is not None:
+                self.pose = Pose(v, now, tuple(position), attitude(self.sim.quat)[2])
             self.next_pose += 1.0 / CAMERA_RATE_HZ
         if self.pose is None:
             return None

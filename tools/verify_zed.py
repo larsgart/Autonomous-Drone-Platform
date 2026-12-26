@@ -53,7 +53,7 @@ def main() -> None:
             rc.update()
             state = estimator.read()
             if i % 20 == 0:
-                print("\n" + header)
+                print(f"\n{camera.describe()}\n{header}")
             print(row(state, rc) if state else "  (no state yet)")
             time.sleep(0.05)
     except KeyboardInterrupt:
