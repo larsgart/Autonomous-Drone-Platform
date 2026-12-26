@@ -120,34 +120,36 @@ void set_motor_speed(const uint16_t* speeds) {
 // ----------------------------------------------------------------------
 // INTERRUPT HANDLER
 // ----------------------------------------------------------------------
+// INTFLAG bits are cleared by writing 1 to them. Clear with "=": "|=" writes back every flag that
+// is set, so of motors with equal speeds only the first would get its falling edge
 void TCC0_Handler(void) {
   // Set motor 1 pin low (PA08) on Compare/Capture Channel 0 interrupt
   if (TCC0->INTFLAG.bit.MC0) {
-    TCC0->INTFLAG.reg |= TCC_INTFLAG_MC0;
+    TCC0->INTFLAG.reg = TCC_INTFLAG_MC0;
     PORT->Group[PORTA].OUTCLR.reg = PORT_PA08;
   }
 
   // Set motor 2 pin low (PA11) on Compare/Capture Channel 1 interrupt
   if (TCC0->INTFLAG.bit.MC1) {
-    TCC0->INTFLAG.reg |= TCC_INTFLAG_MC1;
+    TCC0->INTFLAG.reg = TCC_INTFLAG_MC1;
     PORT->Group[PORTA].OUTCLR.reg = PORT_PA11;
   }
 
   // Set motor 3 pin low (PA10) on Compare/Capture Channel 2 interrupt
   if (TCC0->INTFLAG.bit.MC2) {
-    TCC0->INTFLAG.reg |= TCC_INTFLAG_MC2;
+    TCC0->INTFLAG.reg = TCC_INTFLAG_MC2;
     PORT->Group[PORTA].OUTCLR.reg = PORT_PA10;
   }
 
   // Set motor 4 pin low (PA02) on Compare/Capture Channel 3 interrupt
   if (TCC0->INTFLAG.bit.MC3) {
-    TCC0->INTFLAG.reg |= TCC_INTFLAG_MC3;
+    TCC0->INTFLAG.reg = TCC_INTFLAG_MC3;
     PORT->Group[PORTA].OUTCLR.reg = PORT_PA02;
   }
 
   // Set all motor pins high at the start of the next PWM cycle if armed and not in debug mode
   if (TCC0->INTFLAG.bit.OVF) {
-    TCC0->INTFLAG.reg |= TCC_INTFLAG_OVF;
+    TCC0->INTFLAG.reg = TCC_INTFLAG_OVF;
     if (motors.armed && !motors.debug_mode) {
       PORT->Group[PORTA].OUTSET.reg = PORT_PA02 |
                                       PORT_PA08 |
