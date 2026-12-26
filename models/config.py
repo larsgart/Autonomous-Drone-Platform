@@ -141,6 +141,18 @@ MAX_ARMING_TILT = math.radians(10)  # total tilt above which arming is refused
 TILT_CUTOFF = math.radians(65)
 TILT_CUTOFF_SAMPLES = 5
 
+# Descent after the camera pose is lost in flight (models/vision_loss.py).
+# Thrust is open loop, so the drone keeps speeding up on the way down. The cut
+# must exceed the error of the hover estimate (up to 7 % in the simulator), or
+# the drone climbs instead. Chosen in the simulator, not on the airframe.
+DESCENT_THRUST_CUT = 0.08           # fraction of the hover command taken away
+DESCENT_MAX_TILT = math.radians(10)  # at full roll/pitch stick, on top of the tilt trim
+DESCENT_MIN_HEIGHT = 0.5            # m above takeoff; lower than this, disarm at once
+DESCENT_TIME_MARGIN = 1.5           # motors stop after this many times the predicted time to the takeoff level...
+DESCENT_MAX_S = 12.0                # ...but never later than this
+HOVER_OBSERVER_TIME_S = 0.5         # how fast the hover thrust estimate follows in flight
+HOVER_OBSERVER_START_S = 0.15       # and just after takeoff, when HOVER_THROTTLE may be far off
+
 # --------------------------------------------------------------------------
 # Timing
 # --------------------------------------------------------------------------
@@ -149,7 +161,8 @@ CONTROL_RATE_HZ = 200.0             # fixed-rate inner loop (IMU-driven)
 # Stale inputs within the timeouts below reuse the last good value (a motor
 # command still goes out every armed tick); past them the loop disarms.
 RC_TIMEOUT_S = 0.5                  # no valid iBUS frame for this long -> disarm
-POSE_TIMEOUT_S = 0.25               # no camera pose for this long -> disarm
+POSE_TIMEOUT_S = 0.25               # no camera pose for this long -> blind descent; disarm on the ground
+POSE_HOLD_S = 0.05                  # ...and for this long: hold hover thrust, no climb control on an old velocity
 POSE_RETRY_S = 0.01                 # pose thread pause after a failed or invalid grab
 IMU_TIMEOUT_S = 0.05                # no valid IMU reading for this long -> disarm
 VELOCITY_FILTER_CUTOFF_HZ = 8.0     # low-pass on camera finite-difference velocity
@@ -276,6 +289,13 @@ def hardware_checks() -> list[HardwareCheck]:
             f"tell from a live link: rc_age must grow past {RC_TIMEOUT_S} s, or CH{CH_ARM + 1} must "
             f"drop below {ARM_SWITCH_ON_US} us. Otherwise set the transmitter's failsafe for "
             f"CH{CH_ARM + 1} to the switch-off position (a disarm: the drone drops) and repeat."),
+        HardwareCheck(
+            "DESCENT_THRUST_CUT and the blind descent", DESCENT_THRUST_CUT, "drone.py --dry-run",
+            f"PROPS OFF, no motor output. Arm, throttle above centre, lift the drone more than "
+            f"{DESCENT_MIN_HEIGHT} m by hand, hold it still and cover both lenses: the log must say 'Camera pose "
+            f"lost: descending blind'. Uncover them: it must keep descending. Switch off: it "
+            f"must disarm. This checks the logic only. The thrust cut and the sink rate can "
+            f"only be judged in tethered flight, after the airframe is measured."),
     ]
 
 

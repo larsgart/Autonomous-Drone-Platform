@@ -92,7 +92,7 @@ class Recorder:
         sp = sticks_to_setpoint(f.rc.channels) if flying else Setpoint()
         est = f.source.pose[0] if f.source.pose is not None else np.zeros(3)
         phi, theta, _ = attitude(sim.quat)
-        want_phi, want_theta = f.fc.controller.tilt_setpoints(est, sp) if flying else (0.0, 0.0)
+        want_phi, want_theta = f.fc.controller.tilt_setpoints(est, sp) if flying else f.fc._want_tilt
         want_tilt = math.acos(math.cos(want_phi) * math.cos(want_theta))
         values = [sim.t - self._start, *sim.pos, *sim.quat,
                   *np.degrees([sim.tilt(), phi, theta, want_tilt, want_phi, want_theta]),
@@ -294,7 +294,10 @@ def fly_vision_loss() -> Recorder:
     rec.run(1.0)
     rec.mark("Camera tracking lost")
     rec.flight.source.alive = False
-    rec.run(3.0, until_ground=True)
+    rec.run(10.0, until_ground=True)
+    rec.run(0.5)
+    rec.mark("Pilot switches off")
+    rec.run(0.5, arm=False)
     return rec
 
 
@@ -368,7 +371,8 @@ SCENARIOS = {
                           "The tracker relocalises. The estimator rejects the jump, so the drone holds still.",
                           fly_pose_jump),
     "vision-loss": Scenario("Camera tracking lost",
-                            "After 0.25 s without a camera pose the loop disarms in the air.",
+                            "It levels on the IMU and sinks on open-loop thrust instead of falling. It cannot sense the "
+                            "ground: the pilot switches off.",
                             fly_vision_loss),
     "flip": Scenario("Knocked upside down",
                      "The tilt cutoff disarms it in the air before it can right itself, so it falls.", fly_flip),

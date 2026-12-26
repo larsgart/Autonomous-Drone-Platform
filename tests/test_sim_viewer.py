@@ -67,11 +67,13 @@ def test_camera_jump_fools_neither_the_estimate_nor_the_drone():
     assert column(r, "phase")[-1] == "flying"
 
 
-def test_vision_loss_scenario_disarms_then_hits_the_ground():
+def test_vision_loss_scenario_descends_level_and_lands_slower_than_a_fall():
     r = sim_viewer.record("vision-loss")
     labels = [e["label"] for e in r["events"]]
-    assert labels[:2] == ["Camera tracking lost", "Disarmed"]
-    assert labels[2].startswith("Hits the ground")
+    assert labels[:2] == ["Camera tracking lost", "Descending"]
+    assert float(re.search(r"at ([\d.]+) m/s", labels[2])[1]) < 2.0  # a fall from 3 m: 7.7 m/s
+    assert labels[3:] == ["Pilot switches off", "Disarmed"]
+    assert column(r, "tilt").max() < 2.0
     assert column(r, "y")[-1] == 0.0
 
 

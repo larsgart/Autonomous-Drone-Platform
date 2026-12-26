@@ -41,6 +41,7 @@ ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
 | `models/estimator.py` | Attitude and rates from the IMU; heading-frame velocity from camera poses. |
 | `models/flight_controller.py` | Fixed-rate loop: arming phases, failsafes, controller, mixer, motor output. |
 | `models/lqr.py` | Velocity LQR with a climb-rate integrator and a tilt trim against steady drift. |
+| `models/vision_loss.py` | Hover thrust estimate and the blind descent after the camera is lost. |
 | `models/mixer.py` | Controls to four motor percents. |
 | `models/rx.py` | Non-blocking iBUS reader. |
 | `models/esc_bridge.py` | SPI client for the XIAO firmware. |
@@ -127,7 +128,8 @@ Props off throughout. Each step's procedure is printed by the tools from
    `models/config.py`; rerun step 1.
 6. `uv run python drone.py --dry-run`: full loop with ZED and RC, arming and
    failsafes, no motor output. Add `--live` and carry the drone around by hand:
-   the drone on screen must move, turn and tilt the same way.
+   the drone on screen must move, turn and tilt the same way. Cover the lenses
+   to check the blind descent (last entry of the checklist).
 
 First hovers tethered.
 
@@ -146,10 +148,16 @@ uv run python drone.py
   - CH1 roll: right/left speed. CH2 pitch: forward/back speed.
   - CH3 throttle: climb rate. CH4 yaw: yaw rate, stick right = clockwise.
 - Disarm (the drone drops if airborne): switch off, no iBUS frame for
-  `RC_TIMEOUT_S`, stale IMU or camera pose, tilt beyond `TILT_CUTOFF`
+  `RC_TIMEOUT_S`, stale IMU, camera lost near the ground, tilt beyond `TILT_CUTOFF`
   for `TILT_CUTOFF_SAMPLES` IMU samples in a row, non-finite controller output, the
   bridge reporting itself disarmed, or any exception in the loop. Re-arm by
   switching off and on again.
+- Camera lost in flight: the drone levels itself and sinks blind instead of
+  falling, faster the higher it starts (about 2 m/s at the ground from 3 m in
+  the simulator). It never returns to normal flight. The roll and pitch sticks
+  now tilt it directly, up to `DESCENT_MAX_TILT`, and it keeps the speed it
+  had: brake with them. The throttle stick does nothing. **Switch off at
+  touchdown**: the motors otherwise run on for seconds.
 - No landing detection: switch off after touchdown.
 - Warnings go to the console, the full log to `Logs/`. Every run also writes
   `Logs/flight_<time>.csv`, one row per control tick (about 6 MB per minute).
@@ -174,6 +182,8 @@ hardware-dependent each have a bench check; changing one means rerunning it.
   `hardware_checks()`, loop timing on the Jetson, and the Jetson setup above.
 - Airframe constants in `models/config.py` are placeholders. The stability
   margin against them is narrow (see CONTEXT.md): measure before flying.
+- The blind descent after losing the camera is tested in simulation only, and
+  its sink rate is not controlled. Try it tethered before any untethered flight.
 - RC loss is detected only if the receiver stops sending iBUS frames or drops
   CH5. Many FlySky receivers keep sending; set the receiver failsafe (bench
   step 4).

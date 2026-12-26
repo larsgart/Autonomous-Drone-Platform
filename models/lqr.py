@@ -124,15 +124,21 @@ class VelocityController:
         step = np.where(clipped, 0.0, wanted * dt / config.TILT_TRIM_TIME_S)
         self.tilt_trim = np.clip(self.tilt_trim + step, -config.MAX_TILT_TRIM, config.MAX_TILT_TRIM)
 
+    def attitude_command(self, s: State, tilt, r: float) -> tuple[float, float, float]:
+        """Roll, pitch and yaw control toward `tilt` (phi, theta) and yaw rate
+        `r`. Uses the IMU part of the state only."""
+        K = self.K
+        return (-K[ROLL, PHI] * (s.phi - tilt[0]) - K[ROLL, P] * s.p,
+                -K[PITCH, THETA] * (s.theta - tilt[1]) - K[PITCH, Q] * s.q,
+                -K[YAW, R] * (s.r - r))
+
     def compute(self, s: State, sp: Setpoint, dt: float) -> Command:
         K = self.K
         v_up = s.v_heading[1]
 
         phi_sp, theta_sp = self.tilt_setpoints(s.v_heading, sp)
         self._update_tilt_trim(s.v_heading, sp, dt)
-        roll = -K[ROLL, PHI] * (s.phi - phi_sp) - K[ROLL, P] * s.p
-        pitch = -K[PITCH, THETA] * (s.theta - theta_sp) - K[PITCH, Q] * s.q
-        yaw = -K[YAW, R] * (s.r - sp.r)
+        roll, pitch, yaw = self.attitude_command(s, (phi_sp, theta_sp), sp.r)
 
         v_err = v_up - sp.v_up
         collective = config.HOVER_THROTTLE - K[COLLECTIVE, V_UP] * v_err - K[COLLECTIVE, Z_UP] * self.z_up

@@ -69,7 +69,8 @@ Defined in the `models/config.py` docstring. In short:
 Phases: `DISARMED` -> `SETTLING` (zero throttle for `ESC_ARM_SETTLE_S`; the
 ESCs get no pulses while disarmed and must see zero first) -> `IDLE` (motors
 at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
-`THROTTLE_TAKEOFF_US`).
+`THROTTLE_TAKEOFF_US`) -> `DESCENDING` (only if the camera is lost, no way
+back to `FLYING`). Every phase can go to `DISARMED`.
 
 - Arming needs a fresh off-to-on flip of the arm switch, throttle below
   `THROTTLE_LOW_US`, a valid state estimate and total tilt of at most
@@ -79,10 +80,24 @@ at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
   sends a disarm and stays `DISARMED`.
 - Disarm on: switch off; no valid iBUS frame for `RC_TIMEOUT_S`; no new IMU
   sample (timestamp not advancing) for `IMU_TIMEOUT_S`; no camera pose for
-  `POSE_TIMEOUT_S`; total tilt above `TILT_CUTOFF` for `TILT_CUTOFF_SAMPLES`
+  `POSE_TIMEOUT_S` in `SETTLING` or `IDLE`; total tilt above `TILT_CUTOFF` for `TILT_CUTOFF_SAMPLES`
   new IMU samples in a row (reused samples do not count); a non-finite controller output; the bridge reading
   disarmed twice in a row (polled every `BRIDGE_STATUS_PERIOD_S`; replies have
   no CRC). Late inputs inside those timeouts reuse the last good value.
+- No camera pose for `POSE_TIMEOUT_S` in `FLYING` starts the blind descent
+  (`models/vision_loss.py`): attitude and yaw rate on the IMU, the roll/pitch
+  sticks as tilt angles (`DESCENT_MAX_TILT`) on top of the tilt trim of the
+  last pose, throttle stick ignored, collective fixed at `DESCENT_THRUST_CUT`
+  below the hover thrust. Nothing measured by the camera is used any more, and
+  returning poses do not end it. All other disarm causes still apply. The
+  motors stop after `DESCENT_TIME_MARGIN` times the predicted time to the
+  takeoff level, at most `DESCENT_MAX_S`. Below `DESCENT_MIN_HEIGHT` above
+  takeoff it disarms instead.
+- The hover thrust for that comes from an observer that runs while `FLYING`
+  and balances the thrust sent against the change in climb rate. The climb
+  integrator would be off by over 15 % while the throttle is worked.
+- In `FLYING`, a pose older than `POSE_HOLD_S` stops climb control: the
+  collective holds hover thrust until a pose arrives or `POSE_TIMEOUT_S`.
 - Every armed tick sends exactly one watchdog-feeding command (speeds or
   stop; the arming tick sends arm, then stop). Firmware 1.3+ disarms itself
   after `MOTOR_CMD_TIMEOUT_S` without one, which covers a hung or killed
@@ -93,7 +108,7 @@ at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
   non-finite poses, poses whose timestamp does not advance and poses that
   moved faster than `MAX_POSE_SPEED` since the previous one. The next pose is
   measured from the dropped one, so a single jump costs one frame and a
-  tracker that keeps jumping runs into `POSE_TIMEOUT_S`.
+  tracker that keeps jumping counts as lost after `POSE_TIMEOUT_S`.
 - Battery and current telemetry feed no failsafe (the readings are wrong).
 
 ## MCU protocol
@@ -148,6 +163,19 @@ Control:
   65 deg for about 0.19 s and costs about 1 m of height;
   `TILT_CUTOFF_SAMPLES` is deliberately shorter, to stop the props soon after a
   crash.
+- The blind descent does not control its sink rate and cannot see the ground.
+  In the simulator, without air drag, it lands at 1.2 / 2.1 / 3.7 m/s from
+  1 / 3 / 10 m (a fall: 4.4 / 7.7 / 14), and at 5.2 m/s from 10 m if thrust
+  follows command^2. Horizontal speed at the loss is kept: from full stick it
+  lands at 3 m/s sideways unless the pilot stops it. The motors run on at
+  nearly hover thrust for up to 5 s after touchdown: switch off. The time
+  limit assumes ground at takeoff level: over lower ground they stop in the
+  air, over higher ground they run longer. Flying lower than the takeoff point
+  counts as near the ground, so it disarms and falls. The worst simulated case,
+  quadratic thrust and a loss during a hard sink-to-climb reversal at 1.2 m,
+  rose first, ran out of time at 1.9 m and hit at 6.2 m/s, harder than an
+  immediate disarm. The hover estimate assumes the battery does not sag much
+  in the last seconds.
 - Pose jumps too small or too slow for `MAX_POSE_SPEED` still look like
   motion: under 0.17 m between frames at 60 Hz, more after dropped frames
   (1 m after 0.1 s). A jump in heading alone is not checked. With area memory

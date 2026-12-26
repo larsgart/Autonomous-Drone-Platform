@@ -14,7 +14,9 @@ Rules that apply to every item:
 - Every armed tick must still send exactly one watchdog-feeding command.
 - Numbers proposed below are starting points, not measured values.
 
-Suggested order: bench checklist, airframe measurements, 7, then the rest. Item 8 must be settled before any untethered flight.
+Suggested order: bench checklist, airframe measurements, 7, then the rest. The blind descent after losing
+the camera is untested on hardware: try it tethered, and settle its open
+choices (item 8), before any untethered flight.
 
 ## Low-hanging fruit
 
@@ -71,16 +73,18 @@ Weigh the drone, then measure inertia, hover throttle, thrust slope at hover
 and motor step response. Add the lag to the design model, for example as
 motor states driven by the last command, and retune against the envelope test.
 
-### 8. Behaviour when vision is lost
+### 8. Blind descent: what is left
 
-After `POSE_TIMEOUT_S` (0.25 s) without a pose the loop disarms and the drone
-falls. Tracking can fail over plain floors, in poor light or under motion blur.
+Losing the camera in flight now starts an open-loop descent (`DESCENDING`,
+`models/vision_loss.py`, `DESCENT_*` in `models/config.py`).
 
-Add a phase that levels using the IMU and descends on open-loop collective,
-starting from the last climb-integrator value. Decide with Lars: descent
-collective, time limit before disarm, whether the pilot keeps tilt control,
-and whether tracking may resume. IMU loss must still disarm at once. Without
-an altitude source, touchdown cannot be detected.
+- **Lars has not confirmed the choices**: 8 % thrust cut, time limit, pilot
+  keeps 10 deg of tilt, no return to normal flight, disarm below 0.5 m.
+- Sink rate is not controlled. *Simulated*, it lands at about 2 to 3 m/s from
+  3 m and up to 5 m/s from 10 m if thrust follows command^2. Damping it
+  needs the IMU's acceleration, which `ZedCamera.read_imu()` does not read; a
+  downward range sensor would also detect the ground.
+- Try it tethered, after item 7.
 
 ### 10. Battery failsafe
 

@@ -146,7 +146,7 @@ def test_pose_jump_in_flight_barely_moves_the_drone(jump):
     assert f.fc.phase is Phase.FLYING
 
 
-def test_continuous_pose_jumps_disarm():
+def test_continuous_pose_jumps_count_as_lost_tracking():
     f = Flight()
     f.take_off()
     read, sign = f.source.read, [1]
@@ -161,7 +161,7 @@ def test_continuous_pose_jumps_disarm():
     f.run(config.POSE_TIMEOUT_S - 0.05)
     assert f.fc.phase is Phase.FLYING
     f.run(0.1)
-    assert f.fc.phase is Phase.DISARMED
+    assert f.fc.phase is Phase.DESCENDING
 
 
 def test_make_state_rejects_non_finite_inputs():

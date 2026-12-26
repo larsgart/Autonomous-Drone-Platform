@@ -10,6 +10,7 @@ import enum
 import logging
 import math
 import time
+from dataclasses import replace
 from typing import Protocol
 
 import numpy as np
@@ -20,6 +21,7 @@ from .lqr import Command, Setpoint, VelocityController
 from .mixer import mix
 from .rx import IbusReader
 from .telemetry import NullTelemetry, Tick
+from .vision_loss import VisionLossDescent
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +117,7 @@ class Phase(enum.Enum):
     SETTLING = "settling"  # armed, zero throttle for ESC_ARM_SETTLE_S
     IDLE = "idle"        # armed on the ground, motors at MOTOR_IDLE
     FLYING = "flying"    # closed loop
+    DESCENDING = "descending"  # camera lost: level on the IMU, open-loop thrust, no way back to FLYING
 
 
 class FlightController:
@@ -126,6 +129,7 @@ class FlightController:
         self.clock = clock
         self.telemetry = telemetry or NullTelemetry()
         self.controller = VelocityController()
+        self.descent = VisionLossDescent()
         self.period = 1.0 / config.CONTROL_RATE_HZ
         self.phase = Phase.DISARMED
         self.speeds = [0.0] * 4
@@ -137,6 +141,8 @@ class FlightController:
         self._tilted_samples = 0  # consecutive new IMU samples beyond TILT_CUTOFF
         self._armed_at = float("-inf")
         self._next_status_check = float("-inf")
+        self._descent_ends = float("-inf")
+        self._tracking_back = False  # reported once per descent
         self._clear_command()
 
     def step(self) -> None:
@@ -163,21 +169,26 @@ class FlightController:
             self._state, self._state_time = fresh, now
             self._tilted_samples = self._tilted_samples + 1 if fresh.tilt > config.TILT_CUTOFF else 0
         state = self._state  # a late IMU sample reuses the last one, within IMU_TIMEOUT_S
-        state_ok = (state is not None and now - self._state_time <= config.IMU_TIMEOUT_S
-                    and now - state.pose_time <= config.POSE_TIMEOUT_S)
+        imu_ok = state is not None and now - self._state_time <= config.IMU_TIMEOUT_S
+        pose_ok = imu_ok and now - state.pose_time <= config.POSE_TIMEOUT_S
+        airborne = self.phase in (Phase.FLYING, Phase.DESCENDING)
         switch_on = rc_ok and ch[config.CH_ARM] > config.ARM_SWITCH_ON_US
         switch_flipped_on = switch_on and not self._switch_was_on
         # Without RC the switch position is unknown: treat it as on, so arming
         # needs the switch to be seen off once RC is back (boot, or a failsafe).
         self._switch_was_on = switch_on or not rc_ok
 
-        if self.phase is not Phase.DISARMED and not (rc_ok and state_ok and switch_on):
-            self._disarm("RC lost" if not rc_ok else "state estimate lost" if not state_ok
-                         else "arm switch off")
+        if self.phase is not Phase.DISARMED and not (rc_ok and imu_ok and switch_on and (pose_ok or airborne)):
+            self._disarm("RC lost" if not rc_ok else "IMU lost" if not imu_ok
+                         else "arm switch off" if not switch_on else "camera pose lost")
         elif self.phase is not Phase.DISARMED and self._tilted_samples >= config.TILT_CUTOFF_SAMPLES:
             self._disarm(f"tilted {math.degrees(state.tilt):.0f} deg")
+        elif self.phase is Phase.FLYING and not pose_ok:
+            self._start_descent(now)
+        elif self.phase is Phase.DESCENDING and now >= self._descent_ends:
+            self._disarm("end of the blind descent")
         elif self.phase is Phase.DISARMED and switch_flipped_on:
-            if not state_ok:
+            if not pose_ok:
                 self._refuse_arming("no state estimate")
             elif throttle_us(ch) >= config.THROTTLE_LOW_US:
                 self._refuse_arming("throttle not low")
@@ -207,15 +218,25 @@ class FlightController:
                 return
             log.info("Taking off")
             self.controller.reset()
+            self.descent.reset()
             self.phase = Phase.FLYING
 
-        setpoint = sticks_to_setpoint(ch)
-        cmd = self.controller.compute(state, setpoint, dt)
+        if self.phase is Phase.DESCENDING:
+            setpoint, want_tilt, cmd = self._descend(state, ch, pose_ok)
+        else:
+            setpoint = sticks_to_setpoint(ch)
+            cmd = self.controller.compute(state, setpoint, dt)
+            want_tilt = self.controller.tilt_setpoints(state.v_heading, setpoint)
+            if now - state.pose_time > config.POSE_HOLD_S:
+                # Chasing the climb rate on an old velocity could build up over
+                # 2 m/s before POSE_TIMEOUT_S, with no way to notice.
+                cmd = replace(cmd, collective=self.descent.collective(state.tilt))
         if not np.all(np.isfinite([cmd.collective, cmd.roll, cmd.pitch, cmd.yaw])):
             self._disarm(f"non-finite command {cmd}")
             return
-        self._setpoint, self._command = setpoint, cmd
-        self._want_tilt = self.controller.tilt_setpoints(state.v_heading, setpoint)
+        if self.phase is Phase.FLYING:
+            self.descent.observe(state, cmd.collective, self.controller.tilt_trim, dt)
+        self._setpoint, self._want_tilt, self._command = setpoint, want_tilt, cmd
         self._output(mix(cmd.collective, cmd.roll, cmd.pitch, cmd.yaw))
         if self._ticks % 20 == 0:
             log.debug("state=%s setpoint=%s cmd=%s speeds=%s", state, setpoint, cmd, self.speeds)
@@ -233,6 +254,30 @@ class FlightController:
             elif delay < -self.period:
                 log.warning("Control loop overrun by %.1f ms", -delay * 1e3)
                 next_t = self.clock()
+
+    def _start_descent(self, now: float) -> None:
+        if self.descent.height < config.DESCENT_MIN_HEIGHT:
+            self._disarm("camera pose lost near the ground")
+            return
+        limit = self.descent.time_limit()
+        message = f"Camera pose lost: descending blind, motors stop in {limit:.1f} s"
+        log.warning(message)
+        self.telemetry.event(now, message)
+        self._descent_ends = now + limit
+        self._tracking_back = False
+        self.phase = Phase.DESCENDING
+
+    def _descend(self, state: State, ch, pose_ok: bool) -> tuple[Setpoint, tuple[float, float], Command]:
+        """Of `state` only the IMU part is current: velocity must not be used."""
+        if pose_ok and not self._tracking_back:
+            self._tracking_back = True
+            log.warning("Camera pose is back; still landing")
+            self.telemetry.event(self.clock(), "Camera pose is back; still landing")
+        setpoint = Setpoint(r=sticks_to_setpoint(ch).r)
+        tilt = self.descent.tilt_setpoints(stick(ch, config.CH_ROLL, config.STICK_SIGN_ROLL),
+                                           stick(ch, config.CH_PITCH, config.STICK_SIGN_PITCH))
+        return setpoint, tilt, Command(self.descent.collective(state.tilt, config.DESCENT_THRUST_CUT),
+                                       *self.controller.attitude_command(state, tilt, setpoint.r))
 
     def _output(self, speeds) -> None:
         self.speeds = list(speeds)
@@ -263,5 +308,6 @@ class FlightController:
         self.telemetry.event(self.clock(), f"Disarmed: {reason}")
         self.motors.disarm()
         self.controller.reset()
+        self.descent.reset()
         self.speeds = [0.0] * 4
         self.phase = Phase.DISARMED

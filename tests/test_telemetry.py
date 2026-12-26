@@ -51,11 +51,14 @@ def test_phases_match_the_controller():
 def test_one_tick_per_step_in_every_phase():
     telemetry = ListTelemetry()
     flight = Flight(telemetry=telemetry)
-    flight.take_off(altitude=0.3)
+    flight.take_off(altitude=1.0)
+    flight.source.alive = False
+    flight.run(config.POSE_TIMEOUT_S + 0.05)
     flight.run(0.1, throttle=-1.0, arm=False)
     assert len(telemetry.ticks) == flight.fc._ticks
     assert {tick.phase for tick in telemetry.ticks} == set(PHASES)
-    assert telemetry.events == ["Disarmed: arm switch off"]
+    assert telemetry.events[0].startswith("Camera pose lost: descending blind")
+    assert telemetry.events[1:] == ["Disarmed: arm switch off"]
     # Nothing is commanded any more once disarmed.
     assert telemetry.ticks[-1].command.collective == 0 and telemetry.ticks[-1].setpoint.v_up == 0
 

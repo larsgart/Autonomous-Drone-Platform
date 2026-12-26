@@ -131,9 +131,9 @@ def test_camera_and_rc_stall_within_timeout_still_commands_every_tick(phase):
     assert f.motors.commands - before == ticks
 
 
-def test_stale_pose_disarms():
-    f = Flight()
-    f.take_off()
+@pytest.mark.parametrize("phase", [Phase.SETTLING, Phase.IDLE])
+def test_stale_pose_disarms_on_the_ground(phase):
+    f = in_phase(phase)
     f.source.alive = False
     f.run(config.POSE_TIMEOUT_S + 0.05)
     assert f.fc.phase is Phase.DISARMED
