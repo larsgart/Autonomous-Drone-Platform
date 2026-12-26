@@ -9,7 +9,7 @@ XIAO, which drives the ESCs.
 *The real flight controller flying a simulated drone, with the pilot's limits raised. [Run it yourself](#simulation-replay).*
 
 Nothing here has been flashed or flown. It is tested in simulation and
-against a fake of the firmware only. See [Status](#status).
+against a fake of the firmware only. See [To Do](#to-do).
 
 ## Hardware and wiring
 
@@ -144,7 +144,7 @@ Props off throughout. Each step's procedure is printed by the tools from
    `models/config.py`; rerun step 1 and the tests. Then set
    `AIRFRAME_MEASURED = True`: `drone.py` refuses to fly before that.
 
-First hovers tethered.
+First hovers tethered: see [To Do](#to-do).
 
 ## Flying
 
@@ -203,24 +203,67 @@ All tunables, sign conventions, wiring and RC mapping live in
 `models/config.py`. LQR weights are in `models/lqr.py`. Constants marked as
 hardware-dependent each have a bench check; changing one means rerunning it.
 
-## Status
+## To Do
 
-- Unverified on hardware: every sign, unit and wiring constant in
-  `hardware_checks()`, loop timing on the Jetson, and the Jetson setup above.
-- Airframe constants in `models/config.py` are placeholders. The stability
-  margin against them is narrow (see CONTEXT.md), so `drone.py` refuses to fly
-  until they are measured.
-- The blind descent after losing the camera is tested in simulation only, and
-  its sink rate depends on the ZED's accelerometer. Try it tethered before
-  any untethered flight.
-- The drone lands by itself on RC loss only if the receiver stops sending iBUS
-  frames. Many FlySky receivers keep sending; with CH5 off in their failsafe the
-  drone drops (bench step 4). The landing is tested in simulation only.
-- Firmware 1.4 builds but has not been flashed, and `drone.py` refuses anything
-  older: flash it first. Two parts need a check on the board, props off: all
-  four motor pulses with a scope at equal speeds (up to 1.3 only motor 1's
-  pulse ended), and that the new hardware watchdog never resets the XIAO in
-  normal use (bench step 5).
-- Riding out short SPI errors and a lost or stalled SSH session is tested with
-  fakes only.
-- Battery and current telemetry from the bridge are wrong and unused.
+Nothing has run on the real hardware yet. These are the steps from here to the
+first untethered flight, in order. Do not skip ahead: each relies on the ones
+before. "Bench step" means the [bench procedure](#bench-procedure), and the
+tools print the exact checks. **Props stay off until step 9.**
+
+**Look up beforehand**
+
+- [ ] The FlySky receiver model, and whether it can be set to send nothing when
+  it loses the transmitter. If it keeps sending the last values, the drone
+  cannot notice the loss.
+- [ ] The ESC model, its throttle range (1000 to 2000 us is assumed) and the
+  highest PWM rate it accepts.
+
+**Bench, props off**
+
+1. [ ] Set up the Jetson: check out this branch and follow [Install](#install),
+   including the real-time permission (`ulimit -r` prints 20). Write down the
+   ZED SDK version.
+2. [ ] Run `tools/check_lqr.py` and read the checklist it prints (bench step 1).
+3. [ ] Flash firmware 1.4 (bench step 2). `drone.py` refuses anything older.
+4. [ ] Run `tools/motor_spin_check.py` with a scope on all four ESC pins (bench
+   step 3). At equal speeds **all four** pulses must end after about 1000 us: up
+   to firmware 1.3 only motor 1's did. Correct `CHANNEL_TO_LOGICAL` and
+   `PROP_SPIN_CCW` if the tool says so.
+5. [ ] Run `tools/verify_zed.py` (bench step 4). Must be right before going on:
+   - every sign and unit, about 60 fps, and no rejected poses;
+   - `a_up` within 0.3 of 0 when still, level and tilted, and first up when
+     lifted;
+   - the receiver without a link: write down whether it is result (a), (b) or
+     (c) of the checklist. **Do not fly with (c).**
+6. [ ] Run `drone.py --props-off` and idle for 10 minutes (bench step 5). The
+   motors must never stop by themselves. Then close the SSH session: they must
+   keep idling, and the arm switch must still stop them.
+7. [ ] Run `drone.py --dry-run` (bench step 6). Check the landing without RC and
+   the blind descent by hand. Look in the log for "Control loop overrun" and
+   "No real-time priority", watch the GPU load, and keep the flight log.
+8. [ ] Measure the airframe (bench step 7): mass, inertia, arm length, hover
+   throttle, thrust over the whole throttle range, and how fast the motors
+   respond. This needs a thrust stand or a scale, because `drone.py` does not
+   fly before it is done. Enter the values in `models/config.py`, add the motor
+   lag to the model, retune, and rerun the tests and the simulated scenarios.
+   Only then set `AIRFRAME_MEASURED = True`.
+
+**Flying, tethered**
+
+Use a separate battery alarm: the battery readings from the bridge are wrong and
+nothing warns about a low battery.
+
+9. [ ] Props on, short hovers. Check in the flight log that the tilt settles
+   without oscillating and that `a_up` stays usable with the motors running.
+10. [ ] Turn the transmitter off in a low hover. Only with receiver result (a):
+    the drone lands by itself. With (b) it drops.
+11. [ ] Cover the lenses in a hover a little above `DESCENT_MIN_HEIGHT` (0.5 m;
+    lower than that it drops). Switch off at touchdown.
+12. [ ] Confirm or change the landing and descent settings (`LANDING_*`,
+    `DESCENT_*`). They were chosen in the simulator.
+
+**After that**
+
+- [ ] First untethered flight, low and over open ground.
+- [ ] The rest of [BACKLOG.md](BACKLOG.md): battery failsafe, landing detection,
+  faster motor signal.

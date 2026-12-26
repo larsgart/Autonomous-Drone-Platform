@@ -195,7 +195,9 @@ rather than fail. Renumbering a firmware command must fail this test.
   none has run on a camera.
 - 200 Hz loop timing on the Jetson, and whether its kernel grants real-time
   priority; the Jetson setup steps in the README.
-- Receiver behaviour on link loss.
+- Receiver behaviour on link loss, and with it the landing without RC.
+- Riding out SPI errors, and flying on after a lost or stalled SSH session:
+  tested with fakes only.
 
 ## Known limitations
 

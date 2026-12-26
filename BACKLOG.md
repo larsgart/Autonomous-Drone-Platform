@@ -16,11 +16,8 @@ Rules that apply to every item:
 - Every armed tick must still send exactly one watchdog-feeding command.
 - Numbers proposed below are starting points, not measured values.
 
-Start with the bench procedure in README.md. It needs firmware 1.4: scope all
-four motor pulses at equal speeds, and check that the hardware watchdog never
-resets the XIAO in normal use (`drone.py --props-off`). Before any untethered flight, do everything
-under "Before the first flight" and then a tethered test of the blind descent
-(item 8).
+The steps on the hardware, in order, are in the To Do section of README.md. The
+items here are the work behind them and what can follow.
 
 ## Before the first flight
 
