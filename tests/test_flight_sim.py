@@ -63,12 +63,102 @@ def test_horizontal_sticks_move_along_the_drones_own_axes(heading, stick, expect
     psi0 = f.sim.heading()
     f.run(5.0, **stick)
     v = f.sim.vel
-    # sim drag (0.15 N s/m) leaves ~12 % steady-state velocity error: no velocity integrator
-    assert v @ f.sim.nose_dir() == pytest.approx(expect_fwd, abs=0.2)
-    assert v @ f.sim.right_dir() == pytest.approx(expect_right, abs=0.2)
+    assert v @ f.sim.nose_dir() == pytest.approx(expect_fwd, abs=0.05)
+    assert v @ f.sim.right_dir() == pytest.approx(expect_right, abs=0.05)
     assert abs(v[1]) < 0.1
     assert math.degrees(f.sim.tilt()) <= math.degrees(config.MAX_TILT) + 1
     assert abs(f.sim.heading() - psi0) < math.radians(3)
+
+
+def ground_speed(sim):
+    return math.hypot(sim.vel[0], sim.vel[2])
+
+
+def weaken_left_motors(f, fraction):
+    f.sim.motor_gain[2:] = 1 - fraction
+
+
+def tilt_imu(f, axis, degrees):
+    f.source.imu_tilt = quat_axis_angle(axis, math.radians(degrees))
+
+
+def blow(f, speed):
+    f.sim.wind[:] = [speed, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("disturb", [
+    pytest.param(lambda f: weaken_left_motors(f, 0.03), id="left motors 3 % weak"),
+    pytest.param(lambda f: weaken_left_motors(f, 0.05), id="left motors 5 % weak"),
+    pytest.param(lambda f: tilt_imu(f, [0, 0, 1], 2), id="2 deg roll bias"),
+    pytest.param(lambda f: tilt_imu(f, [0, 0, 1], 3), id="3 deg roll bias"),
+    pytest.param(lambda f: tilt_imu(f, [1, 0, 0], 3), id="3 deg pitch bias"),
+    pytest.param(lambda f: blow(f, 3.0), id="3 m/s wind"),
+    pytest.param(lambda f: blow(f, 5.0), id="5 m/s wind"),
+])
+def test_steady_disturbance_leaves_no_drift(disturb):
+    f = flying(30)
+    disturb(f)
+    f.run(1.0)
+    assert ground_speed(f.sim) > 0.03  # it does push
+    f.run(9.0)
+    assert ground_speed(f.sim) < 0.01
+    assert f.fc.phase is Phase.FLYING
+
+
+def yaw_half_turn(f):
+    """Largest ground speed during a 180 deg turn at full yaw stick."""
+    f.rc.set(yaw=1.0)
+    peak = 0.0
+    for _ in range(round(math.pi / config.MAX_YAW_RATE / 0.05)):
+        f.run(0.05)
+        peak = max(peak, ground_speed(f.sim))
+    f.rc.set()
+    return peak
+
+
+def test_yaw_in_wind_drifts_until_the_trim_settles_again():
+    """The trim turns with the drone, so after a half turn it leans the wrong
+    way. The drift is bounded and dies out."""
+    f = flying()
+    blow(f, 3.0)
+    f.run(10.0)
+    trim = f.fc.controller.tilt_trim.copy()
+    assert 0.15 < yaw_half_turn(f) < 0.5
+    f.run(6.0)
+    assert ground_speed(f.sim) < 0.05
+    assert f.fc.controller.tilt_trim == pytest.approx(-trim, abs=math.radians(0.5))
+
+
+def test_yaw_does_not_disturb_the_trim_for_weak_motors():
+    f = flying()
+    weaken_left_motors(f, 0.05)
+    f.run(10.0)
+    assert yaw_half_turn(f) < 0.03
+
+
+def test_tilt_trim_does_not_build_up_on_the_ground():
+    f = Flight(QuadSim(hover_throttle=70.0))  # too heavy to lift off
+    f.arm()
+    f.run(5.0, throttle=0.5, roll=0.25, pitch=0.25)  # too little to clip the tilt setpoint
+    assert f.fc.phase is Phase.FLYING and f.sim.on_ground()
+    assert not f.fc.controller.tilt_trim.any()
+
+
+def test_tilt_trim_resets_on_disarm_and_on_takeoff():
+    f = flying()
+    blow(f, 3.0)
+    f.run(5.0)
+    assert abs(f.fc.controller.tilt_trim[0]) > math.radians(2)
+    f.run(0.05, arm=False)
+    assert f.fc.phase is Phase.DISARMED
+    assert not f.fc.controller.tilt_trim.any()
+
+    f = Flight()
+    f.arm()
+    f.fc.controller.tilt_trim[:] = 0.1
+    f.run(0.05, throttle=0.5)
+    assert f.fc.phase is Phase.FLYING
+    assert not f.fc.controller.tilt_trim.any()
 
 
 def test_full_stick_tilt_is_bounded():

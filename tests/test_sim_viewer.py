@@ -22,9 +22,9 @@ def test_showcase_flies_hard_holds_in_the_wind_and_lands_softly():
     airborne = (t > 1.0) & (t < labels["Landing"])
     assert column(r, "y")[airborne].min() > 0.2
     assert speed.max() > 1.5
-    drifting = speed[np.searchsorted(t, labels["Pilot leans into the wind to hold"]) - 1]
+    gust = (t >= labels["Wind builds to 5 m/s, hands off"]) & (t < labels["Leaning into the wind, it holds"])
     holding = speed[np.searchsorted(t, labels["Shoved while holding in the wind"]) - 1]
-    assert drifting > 0.4 and holding < 0.15
+    assert speed[gust].max() > 0.2 and holding < 0.05
     assert any(label.startswith("Touches down") for label in labels)
     assert column(r, "phase")[-1] == "disarmed"
 
@@ -45,10 +45,11 @@ def test_showcase_2_survives_the_torture_and_restores_the_limits():
                       config.TILT_CUTOFF)
 
 
-def test_wind_scenario_drifts_with_centred_sticks():
+def test_wind_scenario_drifts_then_holds_with_centred_sticks():
     r = sim_viewer.record("wind")
     assert not column(r, "sp_right").any()
-    assert column(r, "v_right")[-1] > 0.2
+    assert column(r, "v_right").max() > 0.15
+    assert abs(column(r, "v_right")[-1]) < 0.05
     assert column(r, "wind_x")[0] == 0.0 and column(r, "wind_x")[-1] == 4.0
 
 

@@ -121,6 +121,11 @@ MAX_CLIMB_RATE = 1.0                # m/s at full throttle stick
 MAX_YAW_RATE = math.radians(30)     # rad/s at full yaw stick
 MAX_TILT = math.radians(20)         # bound on commanded roll/pitch
 HOVER_CORRECTION_LIMIT = 30.0       # % the vertical integrator may add/remove
+# Tilt trim: integral action on horizontal velocity. The time constant is how
+# long an error takes to add as much trim as the tilt it commands directly.
+TILT_TRIM_TIME_S = 2.0
+MAX_TILT_TRIM = math.radians(10)    # per axis; the rest of MAX_TILT stays free for the sticks
+TRIM_MIN_CLIMB = 0.1                # m climbed since takeoff before the trim integrates
 MAX_ARMING_TILT = math.radians(10)  # total tilt above which arming is refused
 # Disarm once total tilt exceeds TILT_CUTOFF for this many new IMU samples in
 # a row (5 is 25 ms if every tick has one). Few: the props stop soon after a

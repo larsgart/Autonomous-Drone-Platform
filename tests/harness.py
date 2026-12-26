@@ -7,7 +7,7 @@ import numpy as np
 from models import config
 from models.estimator import Pose, VelocityEstimator, attitude, make_state
 from models.flight_controller import FlightController, Phase
-from tests.sim import QuadSim
+from tests.sim import QuadSim, quat_mul
 
 CAMERA_RATE_HZ = 60.0
 
@@ -91,7 +91,8 @@ class FakeMotors:
 class SimStateSource:
     """Emulates the ZED: IMU every read, poses at CAMERA_RATE_HZ through the
     production VelocityEstimator. `pose_offset` shifts the reported position,
-    as a relocalising tracker does."""
+    as a relocalising tracker does; `imu_tilt` is a body-frame quaternion that
+    tilts the reported attitude, as a crooked mounting does."""
 
     def __init__(self, sim, clock):
         self.sim = sim
@@ -101,6 +102,7 @@ class SimStateSource:
         self.next_pose = clock()
         self.alive = True
         self.pose_offset = np.zeros(3)
+        self.imu_tilt = np.array([0.0, 0.0, 0.0, 1.0])
 
     def read(self):
         now = self.clock()
@@ -111,7 +113,7 @@ class SimStateSource:
             self.next_pose += 1.0 / CAMERA_RATE_HZ
         if self.pose is None:
             return None
-        return make_state(self.sim.quat, self.sim.gyro_raw(), *self.pose, imu_time=self.sim.t)
+        return make_state(quat_mul(self.sim.quat, self.imu_tilt), self.sim.gyro_raw(), *self.pose, imu_time=self.sim.t)
 
 
 class Flight:

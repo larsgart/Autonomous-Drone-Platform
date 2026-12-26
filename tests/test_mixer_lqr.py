@@ -84,6 +84,36 @@ def test_controller_tilt_setpoint_is_bounded():
     assert big.pitch == pytest.approx(c.K[lqr.PITCH, lqr.THETA] * config.MAX_TILT)
 
 
+def airborne_controller():
+    c = VelocityController()
+    climb = state(v_heading=np.array([0.0, 1.0, 0.0]))
+    for _ in range(round(1.5 * config.TRIM_MIN_CLIMB / 0.005)):
+        c.compute(climb, Setpoint(), 0.005)
+    assert not c.tilt_trim.any()
+    return c
+
+
+def test_tilt_trim_stops_winding_at_the_tilt_limit_but_can_unwind():
+    c = airborne_controller()
+    fast = Setpoint(v_right=5.0, v_fwd=-5.0)  # wants far more than MAX_TILT
+    for _ in range(2000):
+        c.compute(state(), fast, 0.005)
+    assert not c.tilt_trim.any()
+
+    c.tilt_trim[:] = config.MAX_TILT_TRIM, -config.MAX_TILT_TRIM
+    c.compute(state(), Setpoint(v_right=-1.0, v_fwd=1.0), 0.005)
+    assert c.tilt_trim[0] < config.MAX_TILT_TRIM and c.tilt_trim[1] > -config.MAX_TILT_TRIM
+
+
+def test_tilt_trim_is_bounded_and_resets():
+    c = airborne_controller()
+    for _ in range(8000):
+        c.compute(state(), Setpoint(v_right=0.5, v_fwd=-0.5), 0.005)
+    assert c.tilt_trim == pytest.approx([config.MAX_TILT_TRIM, -config.MAX_TILT_TRIM])
+    c.reset()
+    assert c.tilt_setpoints(np.zeros(3), Setpoint()) == (0.0, 0.0)
+
+
 def test_climb_integrator_stops_winding_once_collective_hits_idle():
     """Landed with the throttle stick low (descent commanded, v_up = 0): the
     integrator must stop where the collective reaches idle, not run on to the

@@ -55,6 +55,11 @@ Defined in the `models/config.py` docstring. In short:
   to `MAX_TILT`. Yaw is a rate loop. The climb integrator `z_up` corrects the
   hover estimate; it stops winding while the collective is saturated at
   `MOTOR_IDLE` or `MOTOR_MAX` and is bounded by `HOVER_CORRECTION_LIMIT`.
+- `tilt_trim` is integral action on horizontal velocity, added to the tilt
+  setpoint outside the LQR (time constant `TILT_TRIM_TIME_S`). It cancels
+  drift from weak motors, a crooked mounting or wind. It stops winding while
+  the tilt setpoint is clipped, is bounded by `MAX_TILT_TRIM`, waits for
+  `TRIM_MIN_CLIMB` of climb after takeoff, and resets on takeoff and disarm.
 - Mixer signs come from `MOTOR_POSITIONS` and `PROP_SPIN_CCW`. Priority under
   saturation: roll/pitch, then yaw, then collective. Output stays within
   `[MOTOR_IDLE, MOTOR_MAX]` in flight.
@@ -125,9 +130,13 @@ rather than fail. Renumbering a firmware command must fail this test.
 
 Control:
 - Yaw is rate-only: no heading hold, heading drifts.
-- No horizontal velocity integrator: about 12 % steady-state velocity
-  shortfall in the simulator with drag.
-- No position hold and no landing detection.
+- The tilt trim turns with the drone, so in wind it must settle again after
+  every yaw: in the simulator a half turn in 3 m/s wind drifts at up to about
+  0.3 m/s and settles within about 5 s. It cannot see a biased velocity
+  estimate.
+- No position hold and no landing detection. After a landing without a disarm
+  the tilt trim can wind up, to `MAX_TILT_TRIM` at most, while the sticks are
+  off centre.
 - The tilt cutoff also drops a drone that is knocked over in the air and could
   have righted itself. In the simulator a 170 deg flip at 3 m stays above
   65 deg for about 0.19 s and costs about 1 m of height;

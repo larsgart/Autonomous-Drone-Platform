@@ -18,38 +18,6 @@ Suggested order: bench checklist, airframe measurements, 7, then the rest. Item 
 
 ## Low-hanging fruit
 
-### 3. Horizontal velocity integrator
-
-**Problem.** Only climb has integral action, so any steady disturbance becomes
-steady drift with centred sticks. *Simulated*:
-
-| Disturbance | Drift |
-|---|---|
-| Left motors 3 % / 5 % weaker | 0.08 / 0.14 m/s |
-| Attitude or mounting bias of 2 / 3 deg | 0.14 / 0.21 m/s |
-| Steady wind of 3 / 5 m/s (sim drag 0.15) | 0.36 / 0.60 m/s |
-
-**Change.** Add integrals of the `v_right` and `v_back` errors in
-`models/lqr.py`, either as LQR states or as a trim on the tilt setpoint. Watch
-for:
-- **Windup.** Stop integrating while the tilt setpoint is clipped at
-  `MAX_TILT` in the direction of the error, and bound the total trim (about
-  8 deg). Follow the climb integrator's pattern.
-- **Frame.** The heading frame rotates. Wind is fixed in the world, while
-  motor and mounting errors are fixed to the body. One integrator cannot hold
-  both through a yaw; choose, and test a 180 deg yaw in wind.
-- **Reset** on takeoff and disarm (`VelocityController.reset()`), and avoid
-  winding up against the ground during takeoff.
-- It costs phase margin. Re-run
-  `test_stability_envelope_under_authority_mismatch`.
-
-This removes steady velocity error. It is not position hold: accumulated
-position error stays, and so does velocity-estimate bias.
-
-**Tests**: put the cases above in `tests/test_flight_sim.py` and require
-near-zero drift after settling. The horizontal stick test allows a 12 %
-shortfall today; tighten it.
-
 ### 4. Faster motor PWM (only if the ESCs accept it)
 
 **Problem.** Motors update at 50 Hz under a 200 Hz loop. A linear estimate of

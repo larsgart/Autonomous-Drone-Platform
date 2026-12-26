@@ -114,12 +114,6 @@ def upset(sim: QuadSim) -> None:
     sim.omega += [1.0, 0.0, -1.0]
 
 
-def sticks_to_stop(sim: QuadSim) -> dict[str, float]:
-    """The sticks a pilot would hold to cancel the present drift."""
-    against = -sim.vel / config.MAX_HORIZONTAL_SPEED
-    return {"pitch": against @ sim.nose_dir(), "roll": against @ sim.right_dir()}
-
-
 def fly_showcase() -> Recorder:
     """One flight through everything: hard stick work, wind, a shove, landing."""
     flight = Flight()
@@ -140,15 +134,14 @@ def fly_showcase() -> Recorder:
     leg("Corkscrew: forward, turning, climbing", 6.0, pitch=1.0, yaw=1.0, throttle=0.4)
     leg("Dive while turning back", 3.0, pitch=0.8, yaw=-1.0, throttle=-0.7)
     leg("Hands off", 2.5, throttle=0.0)
-    rec.mark("Wind builds to 5 m/s, hands off: it drifts")
+    rec.mark("Wind builds to 5 m/s, hands off")
     rec.change_wind([5.0, 0.0, 0.0])
-    rec.run(3.5)
-    leg("Pilot leans into the wind to hold", 4.0, **sticks_to_stop(sim))
+    rec.run(2.0)
+    leg("Leaning into the wind, it holds", 5.5)
     rec.mark("Shoved while holding in the wind")
     upset(sim)
     rec.run(3.0)
     rec.mark("Wind dies down")
-    rec.flight.rc.set(throttle=0.0)
     rec.change_wind([0.0, 0.0, 0.0])
     rec.run(1.5)
     rec.mark("Landing")
@@ -232,7 +225,7 @@ def fly_showcase_2() -> Recorder:
         rec.mark("Storm passes")
         rec.change_wind([0.0, 0.0, 0.0], 1.5)
         leg("Limps home on the bad motor", 3.0, throttle=-0.3)
-        rec.run(30.0, until_ground=True, throttle=-0.2, **sticks_to_stop(sim))
+        rec.run(30.0, until_ground=True, throttle=-0.2)
         if rec.landed:
             rec.run(0.3, throttle=-1.0)
             rec.run(1.0, throttle=-1.0, arm=False)
@@ -367,10 +360,10 @@ SCENARIOS = {
                        "Forward, right, a yaw turn, then forward along the new heading.", fly_sticks),
     "upset": Scenario("Recover from a shove",
                       "Tilted about 20° with a spin, from hover.", fly_upset),
-    "wind": Scenario("Drift in wind",
-                     "Sticks stay centred. Nothing cancels a steady push, so the drone drifts.", fly_wind),
-    "weak-motors": Scenario("Drift with weak motors",
-                            "Sticks stay centred while both left motors run 5 % weak.", fly_weak_motors),
+    "wind": Scenario("Hold in wind",
+                     "Sticks stay centred. The wind pushes the drone off until the tilt trim leans it into the wind.", fly_wind),
+    "weak-motors": Scenario("Hold with weak motors",
+                            "Both left motors run 5 % weak. The drone drifts briefly until the tilt trim cancels it.", fly_weak_motors),
     "pose-jump": Scenario("Camera position jump",
                           "The tracker relocalises. The controller chases a speed that isn't real.",
                           fly_pose_jump),

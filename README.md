@@ -40,7 +40,7 @@ ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
 | `models/config.py` | Frames, signs, wiring, airframe constants, limits, timing, RC mapping, bench checklist. |
 | `models/estimator.py` | Attitude and rates from the IMU; heading-frame velocity from camera poses. |
 | `models/flight_controller.py` | Fixed-rate loop: arming phases, failsafes, controller, mixer, motor output. |
-| `models/lqr.py` | Velocity LQR with a climb-rate integrator. |
+| `models/lqr.py` | Velocity LQR with a climb-rate integrator and a tilt trim against steady drift. |
 | `models/mixer.py` | Controls to four motor percents. |
 | `models/rx.py` | Non-blocking iBUS reader. |
 | `models/esc_bridge.py` | SPI client for the XIAO firmware. |

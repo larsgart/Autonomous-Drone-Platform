@@ -1,5 +1,6 @@
 """
-Heading-frame velocity LQR with integral action on climb rate.
+Heading-frame velocity LQR with integral action: on climb rate as an LQR
+state, on horizontal velocity as a bounded trim of the tilt setpoint.
 
 State (9), all in the heading frame so the gain is valid at any heading:
     [v_right, v_up, v_back, phi, theta, p, q, r, z_up]
@@ -85,32 +86,50 @@ class Command:
 
 class VelocityController:
     """u = -K (x - x_ref), with the horizontal loops split at the tilt angle
-    so the commanded tilt can be bounded, and an anti-windup climb integrator.
+    so the commanded tilt can be bounded, an anti-windup climb integrator, and
+    a slow (phi, theta) trim that leans against a steady push. The trim turns
+    with the drone: it keeps holding motor and mounting errors through a yaw,
+    but has to settle again in wind.
     """
 
     def __init__(self):
         self.K = gain()
-        self.z_up = 0.0
+        self.reset()
 
     def reset(self) -> None:
         self.z_up = 0.0
+        self.tilt_trim = np.zeros(2)  # phi, theta, rad
+        self._climbed = 0.0           # m since the reset, counted up to TRIM_MIN_CLIMB
 
-    def tilt_setpoint(self, v_err: float, row: int, v_col: int, angle_col: int) -> float:
-        """The tilt the LQR row is steering toward, clipped to MAX_TILT."""
-        k = self.K[row]
-        return float(np.clip(-k[v_col] * v_err / k[angle_col], -config.MAX_TILT, config.MAX_TILT))
+    def _velocity_tilt(self, v_heading, sp: Setpoint) -> np.ndarray:
+        """(phi, theta) the LQR asks for to remove the velocity error, rad."""
+        K = self.K
+        v_right, _, v_back = v_heading
+        return np.array([-K[ROLL, V_RIGHT] / K[ROLL, PHI] * (v_right - sp.v_right),
+                         -K[PITCH, V_BACK] / K[PITCH, THETA] * (v_back + sp.v_fwd)])
 
     def tilt_setpoints(self, v_heading, sp: Setpoint) -> tuple[float, float]:
         """(phi, theta) the horizontal loops steer toward, rad."""
-        v_right, _, v_back = v_heading
-        return (self.tilt_setpoint(v_right - sp.v_right, ROLL, V_RIGHT, PHI),
-                self.tilt_setpoint(v_back + sp.v_fwd, PITCH, V_BACK, THETA))
+        phi, theta = np.clip(self._velocity_tilt(v_heading, sp) + self.tilt_trim, -config.MAX_TILT, config.MAX_TILT)
+        return float(phi), float(theta)
+
+    def _update_tilt_trim(self, v_heading, sp: Setpoint, dt: float) -> None:
+        # On the ground the drone cannot follow the sticks: wait for a climb.
+        if self._climbed < config.TRIM_MIN_CLIMB:
+            self._climbed = max(0.0, self._climbed + v_heading[1] * dt)
+            return
+        wanted = self._velocity_tilt(v_heading, sp)
+        # Do not integrate further into the tilt limit.
+        clipped = (np.abs(wanted + self.tilt_trim) >= config.MAX_TILT) & (wanted * (wanted + self.tilt_trim) > 0)
+        step = np.where(clipped, 0.0, wanted * dt / config.TILT_TRIM_TIME_S)
+        self.tilt_trim = np.clip(self.tilt_trim + step, -config.MAX_TILT_TRIM, config.MAX_TILT_TRIM)
 
     def compute(self, s: State, sp: Setpoint, dt: float) -> Command:
         K = self.K
         v_up = s.v_heading[1]
 
         phi_sp, theta_sp = self.tilt_setpoints(s.v_heading, sp)
+        self._update_tilt_trim(s.v_heading, sp, dt)
         roll = -K[ROLL, PHI] * (s.phi - phi_sp) - K[ROLL, P] * s.p
         pitch = -K[PITCH, THETA] * (s.theta - theta_sp) - K[PITCH, Q] * s.q
         yaw = -K[YAW, R] * (s.r - sp.r)
