@@ -44,18 +44,8 @@ measure loop timing and GPU load in `drone.py --dry-run` at 60 fps. On SDK 5
 `PERFORMANCE` depth is deprecated; there GEN_3 tracking works without depth
 (`DEPTH_MODE.NONE`), which should cost less.
 
-### 6. Repo hygiene and open branches
+### 6. Open branches
 
-- **Lockfile.** `.gitignore` excludes `uv.lock`. Track it so the Jetson and dev
-  machines resolve the same versions.
-- **CI.** There is none. Run `uv run pytest` and the firmware build
-  (`uvx --from platformio pio run -d Seeed_XIAO/Jetson_ESC_Bridge`). Fail on
-  skipped contract tests: they skip silently without a C compiler.
-- **Test time.** 233 tests took 96 s serially. Add `pytest-xdist` to the dev
-  group and use `-n auto`; first check that the contract tests' compile
-  outputs do not collide between workers.
-- **Credit.** The README rewrite dropped the line naming Jerin Abraham as
-  collaborator. Restore it.
 - **`origin/feature/xiao-dshot`.** Merges cleanly but is not ready.
   `SEND_DSHOT_CMD` in `main.cpp` lacks a `break` and falls through into
   `SET_LED_STATE_CMD`. It renumbers command IDs, so update

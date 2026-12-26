@@ -81,6 +81,9 @@ Jetson:
 uv run pytest
 ```
 
+Tests run on all CPU cores; add `-n 0` to run them one by one, for example to
+use a debugger.
+
 Covers the simulator, safety and shutdown, iBUS, bridge client, and the
 firmware contract. The contract test compiles parts of the firmware with the
 host C compiler and is skipped if there is none: check the skip count.

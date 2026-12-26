@@ -4,7 +4,6 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
-uv.lock
 
 # Runtime output
 Logs/

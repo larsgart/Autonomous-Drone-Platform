@@ -17,11 +17,15 @@ dependencies = [
 jetson = ["spidev>=3.6"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3",
+]
 
 [tool.setuptools.packages.find]
 include = ["models*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-n auto --dist worksteal"  # -n 0 runs them one by one
 pythonpath = ["."]
