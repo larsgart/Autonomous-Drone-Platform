@@ -31,6 +31,7 @@ COLUMNS = (
     "t", "dt", "phase",                             # s since the first tick, s, index into PHASES
     "fresh", "imu_time", "pose_age", "rc_age",      # new IMU sample?, sensor clock s, s, s
     "phi", "theta", "psi", "p", "q", "r",           # rad, rad/s
+    "a_up",                                         # m/s^2, IMU, world up, 0 at rest
     "x", "y", "z", "heading",                       # camera pose: m, and its own psi in rad
     "v_right", "v_up", "v_back",                    # m/s, heading frame
     "sp_right", "sp_fwd", "sp_up", "sp_r",          # m/s and rad/s; 0 unless flying
@@ -67,8 +68,8 @@ class Tick(NamedTuple):
     def row(self, start: float) -> tuple[float, ...]:
         s, sp, cmd = self.state, self.setpoint, self.command
         sensors = (NAN,) * 2 if s is None else (s.imu_time, self.t - s.pose_time)
-        estimate = (NAN,) * 13 if s is None else (
-            s.phi, s.theta, s.psi, s.p, s.q, s.r, *s.position, s.heading, *s.v_heading)
+        estimate = (NAN,) * 14 if s is None else (
+            s.phi, s.theta, s.psi, s.p, s.q, s.r, s.a_up, *s.position, s.heading, *s.v_heading)
         channels = tuple(self.channels or ())[:RC_CHANNELS]
         return (self.t - start, self.dt, PHASES.index(self.phase),
                 self.fresh, *sensors, self.rc_age, *estimate,

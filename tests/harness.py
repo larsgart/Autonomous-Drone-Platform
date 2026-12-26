@@ -92,7 +92,12 @@ class SimStateSource:
     """Emulates the ZED: IMU every read, poses at CAMERA_RATE_HZ through the
     production VelocityEstimator. `pose_offset` shifts the reported position,
     as a relocalising tracker does; `imu_tilt` is a body-frame quaternion that
-    tilts the reported attitude, as a crooked mounting does."""
+    tilts the reported attitude, as a crooked mounting does. The accelerometer
+    has errors too: `accel_bias` (body axes, m/s^2), `accel_scale`, white
+    `accel_noise` (m/s^2 per sample) and `vibration` (amplitude, m/s^2) at
+    VIBRATION_HZ, which the 200 Hz sampling aliases."""
+
+    VIBRATION_HZ = 137.0
 
     def __init__(self, sim, clock):
         self.sim = sim
@@ -103,6 +108,17 @@ class SimStateSource:
         self.alive = True
         self.pose_offset = np.zeros(3)
         self.imu_tilt = np.array([0.0, 0.0, 0.0, 1.0])
+        self.accel_bias = np.zeros(3)
+        self.accel_scale = 1.0
+        self.accel_noise = 0.0
+        self.vibration = 0.0
+        self.rng = np.random.default_rng(0)
+
+    def accel(self):
+        error = self.accel_bias + self.vibration * np.sin(2 * np.pi * self.VIBRATION_HZ * self.sim.t)
+        if self.accel_noise:
+            error = error + self.rng.normal(0.0, self.accel_noise, 3)
+        return self.accel_scale * self.sim.accel_raw() + error
 
     def read(self):
         now = self.clock()
@@ -114,7 +130,8 @@ class SimStateSource:
             self.next_pose += 1.0 / CAMERA_RATE_HZ
         if self.pose is None:
             return None
-        return make_state(quat_mul(self.sim.quat, self.imu_tilt), self.sim.gyro_raw(), *self.pose, imu_time=self.sim.t)
+        return make_state(quat_mul(self.sim.quat, self.imu_tilt), self.sim.gyro_raw(), *self.pose, imu_time=self.sim.t,
+                          accel_raw=self.accel())
 
 
 class Flight:

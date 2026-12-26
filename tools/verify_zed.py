@@ -20,14 +20,14 @@ from models.flight_controller import sticks_to_setpoint  # noqa: E402
 from models.rx import open_ibus  # noqa: E402
 from models.zed import ZedCamera  # noqa: E402
 
-COLUMNS = ("phi", "theta", "psi", "p", "q", "r", "v_right", "v_up", "v_fwd",
+COLUMNS = ("phi", "theta", "psi", "p", "q", "r", "a_up", "v_right", "v_up", "v_fwd",
            "sp_right", "sp_fwd", "sp_up", "sp_r", "arm", "rc_age")
 
 
 def row(state, rc):
     v_right, v_up, v_back = state.v_heading
     vals = [math.degrees(state.phi), math.degrees(state.theta), math.degrees(state.psi),
-            state.p, state.q, state.r, v_right, v_up, -v_back]
+            state.p, state.q, state.r, state.a_up, v_right, v_up, -v_back]
     if rc.channels is None:
         vals += [math.nan] * 5
     else:
@@ -38,7 +38,7 @@ def row(state, rc):
 
 
 def main() -> None:
-    print("Angles in deg, rates in rad/s, velocities in m/s (heading frame).\n")
+    print("Angles in deg, rates in rad/s, acceleration in m/s^2, velocities in m/s (heading frame).\n")
     print(config.hardware_checklist(config.ZED_TOOL) + "\n")
     input("Press Enter to open the ZED and RC receiver...")
 

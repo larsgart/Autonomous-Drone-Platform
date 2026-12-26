@@ -278,7 +278,7 @@ class FakeCamera:
         self.closed = False
 
     def read_imu(self):
-        return 0.0, np.array([0, 0, 0, 1.0]), np.zeros(3)
+        return 0.0, np.array([0, 0, 0, 1.0]), np.zeros(3), np.array([0.0, config.G, 0.0])
 
     def close(self):
         self.closed = True

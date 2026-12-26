@@ -75,15 +75,18 @@ motor states driven by the last command, and retune against the envelope test.
 
 ### 8. Blind descent: what is left
 
-Losing the camera in flight now starts an open-loop descent (`DESCENDING`,
+Losing the camera in flight now starts a blind descent (`DESCENDING`,
 `models/vision_loss.py`, `DESCENT_*` in `models/config.py`).
 
-- **Lars has not confirmed the choices**: 8 % thrust cut, time limit, pilot
+- **Lars has not confirmed the choices**: 1 m/s sink rate growing by
+  0.2 m/s^2, time limit (at most 16 s, so about 20 m of height), pilot
   keeps 10 deg of tilt, no return to normal flight, disarm below 0.5 m.
-- Sink rate is not controlled. *Simulated*, it lands at about 2 to 3 m/s from
-  3 m and up to 5 m/s from 10 m if thrust follows command^2. Damping it
-  needs the IMU's acceleration, which `ZedCamera.read_imu()` does not read; a
-  downward range sensor would also detect the ground.
+- The ground is not detected: the motors run on for up to 5 s after touchdown
+  (*simulated*), and the time limit relies on the takeoff level. A downward
+  range sensor would solve both.
+- The sink rate relies on the ZED's accelerometer. Check it with
+  `tools/verify_zed.py`, then compare `a_up` in a flight log with the motors
+  running: its noise and bias shift were guessed.
 - Try it tethered, after item 7.
 
 ### 10. Battery failsafe

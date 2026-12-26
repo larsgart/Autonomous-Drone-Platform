@@ -1,4 +1,4 @@
-"""Losing the camera in flight: a level, open-loop descent on the IMU alone."""
+"""Losing the camera in flight: a level descent on the IMU alone."""
 
 import dataclasses
 import math
@@ -7,15 +7,16 @@ import numpy as np
 import pytest
 
 from models import config
+from models.estimator import State
 from models.flight_controller import Phase
 from models.vision_loss import VisionLossDescent
 from tests.harness import Flight
-from tests.sim import QuadSim
+from tests.sim import QuadSim, quat_axis_angle
 
 
-def descending(altitude=3.0, sim=None, before_loss=(), telemetry=None) -> Flight:
+def descending(altitude=3.0, sim=None, before_loss=(), telemetry=None, flight=None) -> Flight:
     """`before_loss`: (seconds, sticks) legs flown after the hover, right up to the loss."""
-    f = Flight(sim, telemetry=telemetry)
+    f = flight or Flight(sim, telemetry=telemetry)
     f.take_off(altitude, timeout=60.0)
     f.run(3.0)
     for seconds, sticks in before_loss:
@@ -83,7 +84,7 @@ def test_returning_poses_do_not_end_the_descent():
 
 @pytest.mark.parametrize("cause", ["switch", "rc", "imu", "tilt", "non-finite", "bridge"])
 def test_every_other_failsafe_still_disarms_at_once(cause):
-    f = descending(altitude=10.0)
+    f = descending()
     delay = f.period
     if cause == "switch":
         f.rc.set(arm=False)
@@ -120,8 +121,10 @@ def test_every_tick_feeds_the_watchdog_until_the_time_limit_disarms():
     assert f.motors.calls[-1] == "disarm"
 
 
-def test_time_limit_grows_with_height_and_climb_rate_and_is_capped():
+@pytest.mark.parametrize("v_accel", [None, 0.0])  # open loop, controlled
+def test_time_limit_grows_with_height_and_climb_rate_and_is_capped(v_accel):
     d = VisionLossDescent()
+    d.v_accel = v_accel
     d.height = 3.0
     hovering = d.time_limit()
     d._v_up = 1.0
@@ -144,7 +147,7 @@ def test_stale_velocity_and_position_do_not_reach_the_motors():
 
 
 def test_sticks_tilt_the_drone_on_top_of_the_frozen_trim_and_throttle_does_nothing():
-    f = descending(altitude=10.0, sim=QuadSim(wind=(3.0, 0.0, 0.0)))
+    f = descending(sim=QuadSim(wind=(3.0, 0.0, 0.0)))
     trim = f.fc.descent.tilt_trim.copy()
     assert abs(trim[0]) > math.radians(2)              # leaning into the wind
     f.run(0.5)
@@ -158,7 +161,7 @@ def test_sticks_tilt_the_drone_on_top_of_the_frozen_trim_and_throttle_does_nothi
 
 
 def test_yaw_stick_still_turns():
-    f = descending(altitude=10.0)
+    f = descending()
     f.run(1.0, yaw=1.0)
     assert f.fc._state.r == pytest.approx(-config.MAX_YAW_RATE, rel=0.2)
 
@@ -225,3 +228,116 @@ def test_descent_with_twice_the_thrust_slope_still_beats_a_fall():
     f = descending(3.0, QuadSim(thrust_exponent=2.0, drag=0.0))
     sink, _ = land(f)
     assert sink < 0.5 * math.sqrt(2 * config.G * 3.0)
+
+
+# ------------------------------------------------------------ sink rate from the IMU
+
+def test_sink_rate_is_controlled_despite_sensor_errors():
+    """Bias, scale, noise, vibration, a tilted reading, and thrust that follows command^2."""
+    f = Flight(QuadSim(thrust_exponent=2.0, drag=0.02))
+    f.source.accel_bias = np.array([0.3, -0.5, 0.3])
+    f.source.accel_scale = 0.99
+    f.source.accel_noise = 0.3
+    f.source.vibration = 15.0
+    f.source.imu_tilt = quat_axis_angle([1, 0, 1], math.radians(3))
+    f = descending(4.0, flight=f)
+    f.run(1.5)
+    while f.sim.pos[1] > 0.3:
+        aim = -f.fc.descent._aim
+        assert -f.sim.vel[1] == pytest.approx(aim, abs=0.35)
+        f.run(0.1)
+    sink, motors_on = land(f)
+    assert sink < 1.8 and motors_on < 4.0
+
+
+@pytest.mark.parametrize("accel_error", [-0.2, 0.2])
+def test_bias_that_changes_after_the_loss_does_not_stop_the_descent(accel_error):
+    f = descending(3.0, QuadSim(drag=0.0))
+    f.source.accel_bias = np.array([0.0, accel_error, 0.0])
+    sink, _ = land(f)
+    assert 0.5 < sink < 2.2
+
+
+@pytest.mark.parametrize("reading", [-config.ACCEL_MAX / 2, config.ACCEL_MAX / 2])
+def test_wrong_acceleration_cannot_make_it_climb_away_or_drop(reading):
+    """The worst that still counts as usable, all the way down, without drag."""
+    f = descending(5.0, QuadSim(drag=0.0))
+    height = f.sim.pos[1]
+    f.source.accel = lambda: np.array([0.0, reading, 0.0])
+    f.run(2.5)
+    assert f.fc.phase is Phase.DESCENDING
+    assert f.sim.pos[1] < height
+    assert -f.sim.vel[1] < 1.1 * config.DESCENT_MAX_CUT * config.G * 2.8
+
+
+def sample(a_up=0.0, v_up=0.0, pose_time=0.0) -> State:
+    return State(0, 0, 0, 0, 0, 0, np.array([0.0, v_up, 0.0]), pose_time, a_up=a_up)
+
+
+def learned(bias, seconds=20.0, dt=0.005) -> VisionLossDescent:
+    """Hovering at height with this accelerometer bias."""
+    d = VisionLossDescent()
+    d.height = 3.0
+    for i in range(round(seconds / dt)):
+        d.observe(sample(a_up=bias, pose_time=(i // 4) * 4 * dt), config.HOVER_THROTTLE, np.zeros(2), dt)
+    return d
+
+
+def test_bias_is_learned_and_the_climb_rate_carried_on_past_the_last_pose():
+    d = learned(0.4)
+    assert d.accel_bias == pytest.approx(0.4, abs=0.02)
+    assert d.v_accel == pytest.approx(0.0, abs=0.02)
+    for _ in range(50):  # the camera is gone, but not yet given up on
+        d.observe(sample(a_up=0.4 - 2.0, pose_time=19.98), config.HOVER_THROTTLE, np.zeros(2), 0.005)
+    d.start()
+    assert d.v_accel == pytest.approx(-0.5, abs=0.05)
+
+
+@pytest.mark.parametrize("bias", [-config.G, -2 * config.G])
+def test_wrong_gravity_or_sign_convention_is_not_trusted(bias):
+    """Gravity already removed, or the axis the wrong way up, shows as a huge bias."""
+    d = learned(bias, seconds=1.0)
+    d.start()
+    assert d.sink(sample(a_up=bias), 0.005) == pytest.approx(d.collective(0.0, config.DESCENT_THRUST_CUT))
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -2 * config.ACCEL_MAX])
+def test_bad_acceleration_falls_back_to_a_fixed_thrust_cut(bad):
+    d = learned(0.0, seconds=2.0)
+    d.start()
+    d.sink(sample(), 0.005)
+    fixed = pytest.approx(d.collective(0.0, config.DESCENT_THRUST_CUT))
+    assert d.sink(sample(a_up=bad), 0.005) == fixed
+    assert d.sink(sample(), 0.005) == fixed  # the climb rate is lost for good
+
+
+def test_thrust_change_is_bounded_both_ways():
+    for v_up, change in ((5.0, -config.DESCENT_MAX_CUT), (-5.0, config.DESCENT_MAX_BRAKE)):
+        d = learned(0.0, seconds=2.0)
+        d.v_accel = v_up
+        d.start()
+        assert d.sink(sample(), 0.005) == pytest.approx(d.hover * (1 + change))
+
+
+def test_acceleration_does_not_touch_normal_flight():
+    a, b = Flight(), Flight()
+    b.source.accel = lambda: np.full(3, math.nan)
+    for f in (a, b):
+        f.take_off(1.0)
+    assert a.motors.speeds == b.motors.speeds and (a.sim.pos == b.sim.pos).all()
+
+
+def test_descent_without_acceleration_is_open_loop_and_lands():
+    f = Flight(QuadSim(drag=0.0))
+    f.source.accel = lambda: np.full(3, math.nan)
+    f = descending(3.0, flight=f)
+    sink, motors_on = land(f)
+    assert 1.5 < sink < 0.4 * math.sqrt(2 * config.G * 3.0)
+    assert motors_on < 4.0
+
+
+def test_loss_while_reversing_a_sink_lands_softer_than_a_fall():
+    """With open-loop thrust this one climbed to 3.1 m, ran out of time and fell."""
+    f = Flight(QuadSim(thrust_exponent=2.0, drag=0.02))
+    f = descending(2.0, flight=f, before_loss=[(0.9, FULL_SINK), (0.12, FULL_CLIMB)])
+    assert land(f)[0] < 2.0

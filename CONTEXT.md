@@ -87,13 +87,24 @@ back to `FLYING`). Every phase can go to `DISARMED`.
 - No camera pose for `POSE_TIMEOUT_S` in `FLYING` starts the blind descent
   (`models/vision_loss.py`): attitude and yaw rate on the IMU, the roll/pitch
   sticks as tilt angles (`DESCENT_MAX_TILT`) on top of the tilt trim of the
-  last pose, throttle stick ignored, collective fixed at `DESCENT_THRUST_CUT`
-  below the hover thrust. Nothing measured by the camera is used any more, and
-  returning poses do not end it. All other disarm causes still apply. The
+  last pose, throttle stick ignored. Nothing measured by the camera is used any
+  more, and returning poses do not end it. All other disarm causes still apply.
+  The
   motors stop after `DESCENT_TIME_MARGIN` times the predicted time to the
   takeoff level, at most `DESCENT_MAX_S`. Below `DESCENT_MIN_HEIGHT` above
   takeoff it disarms instead.
-- The hover thrust for that comes from an observer that runs while `FLYING`
+- Its sink rate follows `DESCENT_SINK_RATE`, growing by `DESCENT_SINK_GROWTH`,
+  on the integral of the IMU's vertical acceleration (`State.a_up`). While
+  `FLYING` an observer keeps that integral and the accelerometer bias in line
+  with the camera's climb rate. The growth is there because the integral
+  drifts: a bias error smaller than it cannot stop the descent. The thrust
+  sent, relative to hover, gives a second climb rate that only caps the thrust,
+  so a bad acceleration cannot make the drone climb away.
+- A missing or implausible acceleration (`ACCEL_MAX`), also mid-descent, or a
+  learned bias above `ACCEL_MAX_BIAS` (wrong sign or gravity convention)
+  leaves the thrust open loop, `DESCENT_THRUST_CUT` below hover, with a log
+  warning if known at the loss. Normal flight never uses the acceleration.
+- The hover thrust comes from a second observer that runs while `FLYING`
   and balances the thrust sent against the change in climb rate. The climb
   integrator would be off by over 15 % while the throttle is worked.
 - In `FLYING`, a pose older than `POSE_HOLD_S` stops climb control: the
@@ -138,6 +149,10 @@ rather than fail. Renumbering a firmware command must fail this test.
   earlier SPI client; `PROP_SPIN_CCW` was inferred from the PID on `main`.
 - The yaw stick convention (right = clockwise) is the opposite of both
   previous controllers; confirm it is what the pilot expects.
+- The IMU acceleration: Stereolabs documents m/s^2, corrected for bias, with
+  gravity's reaction included (+9.8 up at rest). That it uses the axes of
+  `coordinate_system`, like the gyro, is assumed (`GYRO_TO_BODY`). How much
+  the motors' vibration shifts it is unknown.
 - ZED threading (grab on the pose thread, sensors on the control thread),
   and that the IMU timestamp repeats rather than the SDK blocking when no
   newer sample exists: the IMU staleness check relies on it.
@@ -163,19 +178,23 @@ Control:
   65 deg for about 0.19 s and costs about 1 m of height;
   `TILT_CUTOFF_SAMPLES` is deliberately shorter, to stop the props soon after a
   crash.
-- The blind descent does not control its sink rate and cannot see the ground.
-  In the simulator, without air drag, it lands at 1.2 / 2.1 / 3.7 m/s from
-  1 / 3 / 10 m (a fall: 4.4 / 7.7 / 14), and at 5.2 m/s from 10 m if thrust
-  follows command^2. Horizontal speed at the loss is kept: from full stick it
-  lands at 3 m/s sideways unless the pilot stops it. The motors run on at
-  nearly hover thrust for up to 5 s after touchdown: switch off. The time
-  limit assumes ground at takeoff level: over lower ground they stop in the
-  air, over higher ground they run longer. Flying lower than the takeoff point
-  counts as near the ground, so it disarms and falls. The worst simulated case,
-  quadratic thrust and a loss during a hard sink-to-climb reversal at 1.2 m,
-  rose first, ran out of time at 1.9 m and hit at 6.2 m/s, harder than an
-  immediate disarm. The hover estimate assumes the battery does not sag much
-  in the last seconds.
+- The blind descent cannot see the ground. In the simulator, with assumed
+  sensor errors (camera velocity noise 0.05 m/s, 2 deg attitude error,
+  accelerometer bias 0.2 m/s^2, noise, vibration), it lands at about 1.1 / 1.5
+  / 2.2 m/s from 1 / 3 / 10 m (a fall: 4.4 / 7.7 / 14), and at up to 3.3 m/s if
+  thrust follows command^2 and the throttle was being reversed. Horizontal speed
+  at the loss is kept: from full stick it lands at 3 m/s sideways unless the
+  pilot stops it. The motors run on at nearly hover thrust for up to 5 s after
+  touchdown: switch off. The time limit assumes ground at takeoff level: over
+  lower ground they stop in the air, as they do from above about 20 m
+  (`DESCENT_MAX_S`); over higher ground they run longer. Flying lower than the
+  takeoff point counts as near the ground, so it disarms and falls.
+- An accelerometer whose bias shifts after the loss can slow the descent until
+  the time limit drops the drone: *simulated*, a shift of 0.2 m/s^2 stopped the
+  motors at 1.5 m after a loss at 10 m (5.1 m/s at the ground; open loop: 2.3),
+  a shift of 1 m/s^2 at 4 m, and at 1.9 m in the reversal case above, which is
+  worse than disarming at once. The thrust cap
+  prevents a climb only as well as the hover estimate is right.
 - Pose jumps too small or too slow for `MAX_POSE_SPEED` still look like
   motion: under 0.17 m between frames at 60 Hz, more after dropped frames
   (1 m after 0.1 s). A jump in heading alone is not checked. With area memory

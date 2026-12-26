@@ -27,9 +27,9 @@ class Camera(Protocol):
     def grab_pose(self) -> tuple[float, np.ndarray, np.ndarray] | None:
         """Block for the next frame; (timestamp s, world position, quaternion xyzw)."""
 
-    def read_imu(self) -> tuple[float, np.ndarray, np.ndarray] | None:
+    def read_imu(self) -> tuple[float, np.ndarray, np.ndarray, np.ndarray] | None:
         """Newest IMU sample; (sensor timestamp s, quaternion xyzw, raw angular
-        velocity). The same sample may be returned again if none is newer."""
+        velocity, linear acceleration m/s^2 including gravity's reaction). The same sample may be returned again if none is newer."""
 
     def close(self) -> None: ...
 
@@ -48,6 +48,8 @@ class State:
     position: tuple[float, float, float] = (0.0, 0.0, 0.0)  # m, world, from the camera
     heading: float = 0.0    # rad, psi of the camera pose; the IMU's own psi can differ
     imu_time: float = 0.0   # s, sensor clock
+    # For the blind descent only:
+    a_up: float = math.nan  # m/s^2, from the IMU, world up, 0 at rest; nan if unknown
 
     @property
     def tilt(self) -> float:
@@ -106,6 +108,13 @@ def body_rates(gyro_raw) -> tuple[float, float, float]:
         w = np.radians(w)
     wx, wy, wz = w
     return -wz, -wx, wy
+
+
+def climb_acceleration(quat, accel_raw) -> float:
+    """World-up acceleration, m/s^2, from an accelerometer that reads +G along
+    world up at rest. A small attitude error hardly matters: gravity's share
+    of it grows only with its square."""
+    return float((rotation_matrix(quat) @ config.GYRO_TO_BODY @ np.asarray(accel_raw, dtype=float))[1]) - config.G
 
 
 class VelocityEstimator:
@@ -205,20 +214,21 @@ class StateEstimator:
         pose = self._tracker.latest()
         if imu is None or pose is None:
             return None
-        imu_time, quat, gyro = imu
+        imu_time, quat, gyro, accel = imu
         if not imu_time > self._last_imu_time:
             return None
         self._last_imu_time = imu_time
-        return make_state(quat, gyro, *pose, imu_time=imu_time)
+        return make_state(quat, gyro, *pose, imu_time=imu_time, accel_raw=accel)
 
 
 def make_state(quat, gyro_raw, v_heading, pose_time: float, position=(0.0, 0.0, 0.0),
-               heading: float = 0.0, imu_time: float = 0.0) -> State | None:
-    """Build a State, or None if any input is not finite."""
+               heading: float = 0.0, imu_time: float = 0.0, accel_raw=(math.nan,) * 3) -> State | None:
+    """Build a State, or None if any input is not finite. Only a bad
+    acceleration is let through, as nan: normal flight does not need it."""
     if not (np.all(np.isfinite(quat)) and np.all(np.isfinite(gyro_raw))
             and np.all(np.isfinite(v_heading)) and np.linalg.norm(quat) > 0.5):
         return None
     phi, theta, psi = attitude(quat)
     p, q, r = body_rates(gyro_raw)
     return State(phi, theta, psi, p, q, r, np.asarray(v_heading, dtype=float), pose_time,
-                 position, heading, imu_time)
+                 position, heading, imu_time, climb_acceleration(quat, accel_raw))

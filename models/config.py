@@ -63,9 +63,9 @@ PROP_SPIN_CCW = (+1, -1, +1, -1)
 # if rad/s.
 GYRO_IN_DEG_PER_S = True
 
-# Maps the IMU angular-velocity vector to body axes (X right, Y up, Z back).
-# Identity assumes the SDK reports it in the RIGHT_HANDED_Y_UP system chosen
-# at init, like the orientation quaternion.
+# Maps the IMU angular-velocity and linear-acceleration vectors to body axes
+# (X right, Y up, Z back). Identity assumes the SDK reports them in the
+# RIGHT_HANDED_Y_UP system chosen at init, like the orientation quaternion.
 GYRO_TO_BODY = np.eye(3)
 
 # ZED camera. Names are from pyzed; both exist in every SDK from 3.8 to 5.6.
@@ -142,14 +142,25 @@ TILT_CUTOFF = math.radians(65)
 TILT_CUTOFF_SAMPLES = 5
 
 # Descent after the camera pose is lost in flight (models/vision_loss.py).
-# Thrust is open loop, so the drone keeps speeding up on the way down. The cut
-# must exceed the error of the hover estimate (up to 7 % in the simulator), or
-# the drone climbs instead. Chosen in the simulator, not on the airframe.
+# The IMU's acceleration, integrated since the last pose, controls the sink
+# rate. Without a usable acceleration the thrust is open loop, and the drone
+# keeps speeding up on the way down. All chosen in the simulator.
+DESCENT_SINK_RATE = 1.0             # m/s, aimed for right after the loss...
+DESCENT_SINK_GROWTH = 0.2           # m/s^2, ...growing, or an integral that drifts could stop the descent
+DESCENT_SINK_GAIN = 2.0             # 1/s
+DESCENT_MAX_CUT = 0.12              # fraction of the hover command the sink control may take away...
+DESCENT_MAX_BRAKE = 0.15            # ...or add
+DESCENT_SINK_SLACK = 0.7            # m/s, how much slower than aimed for the thrust alone may suggest it sinks
+ACCEL_BIAS_TIME_S = 2.0             # how fast the accelerometer bias is learned from the camera in flight
+ACCEL_MAX_BIAS = 1.0                # m/s^2; learning more than this means a wrong convention or a broken sensor
+ACCEL_MAX = 50.0                    # m/s^2 up or down; more is a glitch or an impact, not flight
+# Open loop, the cut must exceed the error of the hover estimate (up to 7 % in
+# the simulator), or the drone climbs instead.
 DESCENT_THRUST_CUT = 0.08           # fraction of the hover command taken away
 DESCENT_MAX_TILT = math.radians(10)  # at full roll/pitch stick, on top of the tilt trim
 DESCENT_MIN_HEIGHT = 0.5            # m above takeoff; lower than this, disarm at once
 DESCENT_TIME_MARGIN = 1.5           # motors stop after this many times the predicted time to the takeoff level...
-DESCENT_MAX_S = 12.0                # ...but never later than this
+DESCENT_MAX_S = 16.0                # ...but never later than this
 HOVER_OBSERVER_TIME_S = 0.5         # how fast the hover thrust estimate follows in flight
 HOVER_OBSERVER_START_S = 0.15       # and just after takeoff, when HOVER_THROTTLE may be far off
 
@@ -270,6 +281,12 @@ def hardware_checks() -> list[HardwareCheck]:
             "Nose down: theta > 0. Turn left: psi increases and wraps from +180 "
             "to -180 deg; phi/theta stay near 0 at every heading."),
         HardwareCheck(
+            "IMU acceleration (sign, gravity, axes)", f"up at rest = +{G}", ZED_TOOL,
+            "a_up must stay within 0.3 of 0 when still: level, and also tilted 30 deg to each side, "
+            "nose up and nose down. About -9.8 or -19.6: gravity or the sign is wrong. Lift the drone "
+            "briskly from rest: a_up first goes up, then down as it stops. Otherwise the blind "
+            "descent is wrong: do not fly."),
+        HardwareCheck(
             "velocity frame", "heading frame", ZED_TOOL,
             "Carry the drone toward its nose: v_fwd > 0. Toward its right: v_right > 0. "
             "Repeat after turning it 90 and 180 deg: same signs."),
@@ -290,12 +307,12 @@ def hardware_checks() -> list[HardwareCheck]:
             f"drop below {ARM_SWITCH_ON_US} us. Otherwise set the transmitter's failsafe for "
             f"CH{CH_ARM + 1} to the switch-off position (a disarm: the drone drops) and repeat."),
         HardwareCheck(
-            "DESCENT_THRUST_CUT and the blind descent", DESCENT_THRUST_CUT, "drone.py --dry-run",
+            "DESCENT_SINK_RATE and the blind descent", DESCENT_SINK_RATE, "drone.py --dry-run",
             f"PROPS OFF, no motor output. Arm, throttle above centre, lift the drone more than "
             f"{DESCENT_MIN_HEIGHT} m by hand, hold it still and cover both lenses: the log must say 'Camera pose "
-            f"lost: descending blind'. Uncover them: it must keep descending. Switch off: it "
-            f"must disarm. This checks the logic only. The thrust cut and the sink rate can "
-            f"only be judged in tethered flight, after the airframe is measured."),
+            f"lost: descending blind', without 'No usable acceleration' before it. Uncover them: "
+            f"it must keep descending. Switch off: it must disarm. This checks the logic only. The "
+            f"sink rate can only be judged in tethered flight, after the airframe is measured."),
     ]
 
 

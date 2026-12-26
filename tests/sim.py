@@ -74,11 +74,22 @@ class QuadSim:
         self.quat = yaw_quat(heading)
         self.omega = np.zeros(3)  # body frame, rad/s
         self.motors = np.full(4, hover_throttle if altitude > 0 else 0.0)
+        self._last_accel = (0.0, self.vel.copy(), np.array([0.0, config.G, 0.0]))  # time, velocity, world reading
 
     def gyro_raw(self):
         """Angular velocity as the ZED IMU reports it (see config)."""
         w = np.linalg.solve(config.GYRO_TO_BODY, self.omega)
         return np.degrees(w) if config.GYRO_IN_DEG_PER_S else w
+
+    def accel_raw(self):
+        """Linear acceleration as the ZED IMU reports it: body axes, gravity's
+        reaction included, averaged since the previous call. A touchdown shows
+        as the spike that stops the drone."""
+        t, vel, reading = self._last_accel
+        if self.t > t:
+            reading = (self.vel - vel) / (self.t - t) + [0.0, config.G, 0.0]
+            self._last_accel = (self.t, self.vel.copy(), reading)
+        return np.linalg.solve(config.GYRO_TO_BODY, rotate(self.quat * [-1, -1, -1, 1], reading))
 
     def on_ground(self):
         return self.pos[1] <= 0.0

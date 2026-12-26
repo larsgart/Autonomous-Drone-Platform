@@ -117,7 +117,7 @@ class Phase(enum.Enum):
     SETTLING = "settling"  # armed, zero throttle for ESC_ARM_SETTLE_S
     IDLE = "idle"        # armed on the ground, motors at MOTOR_IDLE
     FLYING = "flying"    # closed loop
-    DESCENDING = "descending"  # camera lost: level on the IMU, open-loop thrust, no way back to FLYING
+    DESCENDING = "descending"  # camera lost: level and sink on the IMU, no way back to FLYING
 
 
 class FlightController:
@@ -222,7 +222,7 @@ class FlightController:
             self.phase = Phase.FLYING
 
         if self.phase is Phase.DESCENDING:
-            setpoint, want_tilt, cmd = self._descend(state, ch, pose_ok)
+            setpoint, want_tilt, cmd = self._descend(state, ch, pose_ok, dt)
         else:
             setpoint = sticks_to_setpoint(ch)
             cmd = self.controller.compute(state, setpoint, dt)
@@ -259,7 +259,7 @@ class FlightController:
         if self.descent.height < config.DESCENT_MIN_HEIGHT:
             self._disarm("camera pose lost near the ground")
             return
-        limit = self.descent.time_limit()
+        limit = self.descent.start()
         message = f"Camera pose lost: descending blind, motors stop in {limit:.1f} s"
         log.warning(message)
         self.telemetry.event(now, message)
@@ -267,7 +267,7 @@ class FlightController:
         self._tracking_back = False
         self.phase = Phase.DESCENDING
 
-    def _descend(self, state: State, ch, pose_ok: bool) -> tuple[Setpoint, tuple[float, float], Command]:
+    def _descend(self, state: State, ch, pose_ok: bool, dt: float) -> tuple[Setpoint, tuple[float, float], Command]:
         """Of `state` only the IMU part is current: velocity must not be used."""
         if pose_ok and not self._tracking_back:
             self._tracking_back = True
@@ -276,7 +276,7 @@ class FlightController:
         setpoint = Setpoint(r=sticks_to_setpoint(ch).r)
         tilt = self.descent.tilt_setpoints(stick(ch, config.CH_ROLL, config.STICK_SIGN_ROLL),
                                            stick(ch, config.CH_PITCH, config.STICK_SIGN_PITCH))
-        return setpoint, tilt, Command(self.descent.collective(state.tilt, config.DESCENT_THRUST_CUT),
+        return setpoint, tilt, Command(self.descent.sink(state, dt),
                                        *self.controller.attitude_command(state, tilt, setpoint.r))
 
     def _output(self, speeds) -> None:

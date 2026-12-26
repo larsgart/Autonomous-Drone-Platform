@@ -54,7 +54,8 @@ class ZedCamera:
         t = imu.timestamp.get_nanoseconds() * 1e-9  # repeats if no newer sample
         quat = np.array(imu.get_pose().get_orientation().get())
         gyro = np.array(imu.get_angular_velocity())
-        return t, quat, gyro
+        accel = np.array(imu.get_linear_acceleration())  # m/s^2, gravity's reaction included
+        return t, quat, gyro, accel
 
     def describe(self) -> str:
         """SDK version and measured frame rate, for the bench check."""

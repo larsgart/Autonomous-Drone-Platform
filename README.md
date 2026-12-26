@@ -41,7 +41,7 @@ ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
 | `models/estimator.py` | Attitude and rates from the IMU; heading-frame velocity from camera poses. |
 | `models/flight_controller.py` | Fixed-rate loop: arming phases, failsafes, controller, mixer, motor output. |
 | `models/lqr.py` | Velocity LQR with a climb-rate integrator and a tilt trim against steady drift. |
-| `models/vision_loss.py` | Hover thrust estimate and the blind descent after the camera is lost. |
+| `models/vision_loss.py` | Blind descent after the camera is lost, with the sink rate controlled from the IMU. |
 | `models/mixer.py` | Controls to four motor percents. |
 | `models/rx.py` | Non-blocking iBUS reader. |
 | `models/esc_bridge.py` | SPI client for the XIAO firmware. |
@@ -122,8 +122,8 @@ Props off throughout. Each step's procedure is printed by the tools from
 3. `uv run python tools/motor_spin_check.py` (battery connected): firmware
    version, wiring map, prop spin directions, command watchdog. Options:
    `--percent`, `--seconds`. Probe the ESC pulses with a scope during this run.
-4. `uv run python tools/verify_zed.py`: ZED frame rate, gyro units and axes, attitude and
-   velocity signs, stick directions, arm switch, receiver failsafe.
+4. `uv run python tools/verify_zed.py`: ZED frame rate, gyro units and axes, acceleration
+   sign, attitude and velocity signs, stick directions, arm switch, receiver failsafe.
 5. Measure mass, inertia, arm length and hover throttle; update
    `models/config.py`; rerun step 1.
 6. `uv run python drone.py --dry-run`: full loop with ZED and RC, arming and
@@ -153,8 +153,9 @@ uv run python drone.py
   bridge reporting itself disarmed, or any exception in the loop. Re-arm by
   switching off and on again.
 - Camera lost in flight: the drone levels itself and sinks blind instead of
-  falling, faster the higher it starts (about 2 m/s at the ground from 3 m in
-  the simulator). It never returns to normal flight. The roll and pitch sticks
+  falling, at `DESCENT_SINK_RATE`, slowly growing (in the simulator it lands at
+  about 1.5 m/s from 3 m and 2 to 2.6 from 10 m). It never returns to normal
+  flight. The roll and pitch sticks
   now tilt it directly, up to `DESCENT_MAX_TILT`, and it keeps the speed it
   had: brake with them. The throttle stick does nothing. **Switch off at
   touchdown**: the motors otherwise run on for seconds.
@@ -183,7 +184,8 @@ hardware-dependent each have a bench check; changing one means rerunning it.
 - Airframe constants in `models/config.py` are placeholders. The stability
   margin against them is narrow (see CONTEXT.md): measure before flying.
 - The blind descent after losing the camera is tested in simulation only, and
-  its sink rate is not controlled. Try it tethered before any untethered flight.
+  its sink rate depends on the ZED's accelerometer. Try it tethered before
+  any untethered flight.
 - RC loss is detected only if the receiver stops sending iBUS frames or drops
   CH5. Many FlySky receivers keep sending; set the receiver failsafe (bench
   step 4).

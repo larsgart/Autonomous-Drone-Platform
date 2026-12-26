@@ -9,8 +9,9 @@ from scipy.spatial.transform import Rotation
 from models import config
 from models.flight_controller import Phase
 from tests.harness import Flight
+from tests.sim import QuadSim, quat_axis_angle, rotate
 from models.estimator import (PoseTracker, StateEstimator, VelocityEstimator, attitude,
-                              body_rates, make_state, world_to_heading)
+                              body_rates, climb_acceleration, make_state, world_to_heading)
 
 HEADINGS = np.radians([-179, -135, -90, -45, 0, 30, 45, 90, 135, 170, 180])
 TILTS = np.radians([(0, 0), (5, 0), (0, 5), (-10, 7), (20, -15), (30, 30)])
@@ -164,6 +165,31 @@ def test_continuous_pose_jumps_count_as_lost_tracking():
     assert f.fc.phase is Phase.DESCENDING
 
 
+@pytest.mark.parametrize("axis", [[1, 0, 0], [0, 0, 1], [1, 2, -1]])
+def test_climb_acceleration_is_zero_at_rest_at_any_attitude_and_positive_going_up(axis):
+    q = quat_axis_angle(axis, 0.6)
+    down_turned = q * [-1, -1, -1, 1]
+    for a_world in ([0, 0, 0], [0, 2.0, 0], [3.0, -1.5, 1.0]):
+        reading = np.linalg.solve(config.GYRO_TO_BODY, rotate(down_turned, np.add(a_world, [0, config.G, 0])))
+        assert climb_acceleration(q, reading) == pytest.approx(a_world[1])
+
+
+def test_simulated_accelerometer_reads_like_the_real_one():
+    """+G along body up at rest, 0 in free fall."""
+    sim = QuadSim()
+    sim.advance([0.0] * 4, 0.1)
+    assert sim.accel_raw() == pytest.approx([0, config.G, 0])
+    sim = QuadSim(altitude=5.0, drag=0.0)
+    sim.motors[:] = 0.0
+    sim.advance([0.0] * 4, 0.1)
+    assert sim.accel_raw() == pytest.approx([0, 0, 0], abs=1e-9)
+
+
+def test_bad_acceleration_does_not_cost_the_state():
+    s = make_state([0, 0, 0, 1.0], np.zeros(3), np.zeros(3), 1.0, accel_raw=[np.nan, 0, 0])
+    assert s is not None and math.isnan(s.a_up)
+
+
 def test_make_state_rejects_non_finite_inputs():
     good = ([0, 0, 0, 1.0], [0, 0, 0], [0, 0, 0], 1.0)
     assert make_state(*good) is not None
@@ -193,7 +219,7 @@ class FakeCamera:
             return None
         if not self.imu_frozen:
             self.imu_t += 0.0025  # 400 Hz IMU
-        return self.imu_t, np.array([0, 0, 0, 1.0]), np.zeros(3)
+        return self.imu_t, np.array([0, 0, 0, 1.0]), np.zeros(3), np.array([0.0, config.G, 0.0])
 
 
 class NoPoseTracker:

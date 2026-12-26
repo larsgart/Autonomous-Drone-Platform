@@ -371,7 +371,7 @@ SCENARIOS = {
                           "The tracker relocalises. The estimator rejects the jump, so the drone holds still.",
                           fly_pose_jump),
     "vision-loss": Scenario("Camera tracking lost",
-                            "It levels on the IMU and sinks on open-loop thrust instead of falling. It cannot sense the "
+                            "It levels and sinks at a rate controlled with the IMU instead of falling. It cannot sense the "
                             "ground: the pilot switches off.",
                             fly_vision_loss),
     "flip": Scenario("Knocked upside down",
