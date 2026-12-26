@@ -19,6 +19,7 @@ from . import config
 from .estimator import State, StateEstimator
 from .lqr import Command, Setpoint, VelocityController
 from .mixer import mix
+from .realtime import OverrunLog, collect_garbage, realtime_loop
 from .rx import IbusReader
 from .telemetry import NullTelemetry, Tick
 from .vision_loss import VisionLossDescent
@@ -264,22 +265,25 @@ class FlightController:
             self.descent.observe(state, cmd.collective, self.controller.tilt_trim, dt)
         self._setpoint, self._want_tilt, self._command = setpoint, want_tilt, cmd
         self._output(mix(cmd.collective, cmd.roll, cmd.pitch, cmd.yaw))
-        if self._ticks % 20 == 0:
-            log.debug("state=%s setpoint=%s cmd=%s speeds=%s", state, setpoint, cmd, self.speeds)
 
     def run(self) -> None:
         """Call step() at the fixed rate until an exception (Ctrl-C, SIGTERM) ends it."""
         log.info("Control loop at %.0f Hz", 1.0 / self.period)
-        next_t = self.clock()
-        while True:
-            self.step()
-            next_t += self.period
-            delay = next_t - self.clock()
-            if delay > 0:
-                time.sleep(delay)
-            elif delay < -self.period:
-                log.warning("Control loop overrun by %.1f ms", -delay * 1e3)
-                next_t = self.clock()
+        overruns = OverrunLog()
+        with realtime_loop():
+            next_t = self.clock()
+            while True:
+                self.step()
+                collect_garbage(disarmed=self.phase is Phase.DISARMED)
+                next_t += self.period
+                now = self.clock()
+                delay = next_t - now
+                if delay < -self.period:
+                    overruns.add(now, -delay)
+                    next_t = now
+                else:
+                    overruns.report(now)
+                time.sleep(max(delay, config.LOOP_MIN_PAUSE_S))
 
     def _start_descent(self, now: float) -> None:
         if self.descent.height < config.DESCENT_MIN_HEIGHT:

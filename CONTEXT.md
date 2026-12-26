@@ -26,6 +26,15 @@ list are in [README.md](README.md). Nothing has been flashed or flown;
   writing and the live view in that process, where they cannot hold the GIL.
   `drone.py` starts it before opening the hardware; it ends when the socket
   closes, so the log is finished even if `drone.py` is killed.
+- While `run()` loops, `models/realtime.py` turns automatic garbage collection
+  off (it collects while disarmed, and in flight only past
+  `GC_PENDING_ARMED`), shortens Python's thread switch interval and asks for
+  real-time priority for this thread alone. A real-time thread that never
+  sleeps starves the pose thread, so every tick sleeps at least
+  `LOOP_MIN_PAUSE_S`, also when late. Do not log per tick from the loop: the
+  flight log has every tick. On a development PC (not the Jetson) a busy second
+  thread delayed the loop by 5 ms with Python's default interval and by under
+  1 ms with this one, and a full collection took 8 ms.
 - Tests: `tests/sim.py` (nonlinear quad) and `tests/harness.py` (fake RC,
   motors, camera, clock) back the flight tests; `tests/fake_esc_bridge.py`
   emulates the firmware so the loop runs on the real `EscBridge`.
@@ -180,7 +189,8 @@ rather than fail. Renumbering a firmware command must fail this test.
 - The ZED SDK version on the Jetson is not recorded. The settings (`ZED_*` in
   `models/config.py`, area memory off) use names found in pyzed 3.8 to 5.6;
   none has run on a camera.
-- 200 Hz loop timing on the Jetson; the Jetson setup steps in the README.
+- 200 Hz loop timing on the Jetson, and whether its kernel grants real-time
+  priority; the Jetson setup steps in the README.
 - Receiver behaviour on link loss.
 
 ## Known limitations

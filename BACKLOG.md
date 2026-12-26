@@ -32,6 +32,11 @@ measure loop timing and GPU load in `drone.py --dry-run` at 60 fps. On SDK 5
 `PERFORMANCE` depth is deprecated; there GEN_3 tracking works without depth
 (`DEPTH_MODE.NONE`), which should cost less.
 
+Loop timing: look for "Control loop overrun" and "No real-time priority" in the
+log, and at the spread of `dt` in the flight log, with and without the
+permission from README.md. An IMU sample older than `IMU_TIMEOUT_S` (50 ms)
+cuts the motors.
+
 ### 7. Real airframe model
 
 Mass, inertia, hover throttle and thrust slope in `models/config.py` are
@@ -46,18 +51,6 @@ motor states driven by the last command, and retune against the envelope test.
 
 Until then nothing stops a real flight on the placeholders: refuse to arm,
 except in `--dry-run`, while the constants are marked as unmeasured.
-
-### 16. Control loop timing
-
-**Problem.** An IMU sample older than `IMU_TIMEOUT_S` (50 ms) cuts the motors,
-and nothing protects the loop from pauses: it runs at normal priority, shares
-the GIL with the pose thread, writes a debug line to the log file every 20
-ticks and leaves Python's garbage collector on. Found by reading the code;
-measure with item 5 first.
-
-**Change.** Drop the debug line (the flight log has every tick), freeze or
-schedule garbage collection, request a real-time priority, and limit how often
-the overrun warning is logged.
 
 ## Then
 

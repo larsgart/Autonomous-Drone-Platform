@@ -42,6 +42,7 @@ ZED --> zed.py --> estimator.py --> flight_controller.py --> lqr.py --> mixer.py
 | `models/flight_controller.py` | Fixed-rate loop: arming phases, failsafes, controller, mixer, motor output. |
 | `models/lqr.py` | Velocity LQR with a climb-rate integrator and a tilt trim against steady drift. |
 | `models/vision_loss.py` | Blind descent after the camera is lost, with the sink rate controlled from the IMU. |
+| `models/realtime.py` | Keeps garbage collection, other threads and other programs from delaying the loop. |
 | `models/mixer.py` | Controls to four motor percents. |
 | `models/rx.py` | Non-blocking iBUS reader. |
 | `models/esc_bridge.py` | SPI client for the XIAO firmware. |
@@ -75,6 +76,12 @@ Jetson:
    uv sync --extra jetson
    ```
    The user needs access to the UART and `/dev/spidev0.0`.
+5. Permit real-time priority, so that other programs cannot delay the control
+   loop: put `<user> - rtprio 20` in `/etc/security/limits.d/drone.conf`, log in
+   again, check that `ulimit -r` prints 20. Do not run `drone.py` as root for
+   it. Without the permission the loop still runs and warns at start-up. If it
+   warns although `ulimit -r` is right, the kernel restricts real-time groups
+   (`CONFIG_RT_GROUP_SCHED`); not checked on the Jetson.
 
 ## Tests
 

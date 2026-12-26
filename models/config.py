@@ -181,6 +181,14 @@ LANDING_EXTRA_S = 10.0
 # --------------------------------------------------------------------------
 
 CONTROL_RATE_HZ = 200.0             # fixed-rate inner loop (IMU-driven)
+# models/realtime.py. The priority is below the kernel's own real-time threads
+# (50), which handle the camera, UART and SPI.
+REALTIME_PRIORITY = 20
+LOOP_MIN_PAUSE_S = 0.0002           # sleep at least this long every tick, or a late loop starves everything else
+GIL_SWITCH_INTERVAL_S = 0.0005      # how long another Python thread may hold up the loop (Python's default: 5 ms)
+GC_PENDING_DISARMED = 2_000         # objects since the last garbage collection that start one while disarmed...
+GC_PENDING_ARMED = 200_000          # ...and while armed, to bound the memory; normal flight takes hours to get there
+OVERRUN_LOG_PERIOD_S = 1.0
 # Stale inputs within the timeouts below reuse the last good value (a motor
 # command still goes out every armed tick); past them the loop disarms.
 RC_TIMEOUT_S = 0.5                  # no valid iBUS frame for this long -> land; disarm on the ground
