@@ -1,7 +1,9 @@
 import dataclasses
+import logging
 import math
 import os
 import signal
+import time
 
 import numpy as np
 import pytest
@@ -345,6 +347,64 @@ def test_every_exit_stops_disarms_and_closes(monkeypatch, action, expected_code)
     assert hw.motors.calls[-3:] == ["stop", "disarm", "close"]
     assert hw.tracker.stopped and hw.camera.closed and hw.rc.closed
     assert signal.getsignal(signal.SIGTERM) == previous
+
+
+def test_losing_the_terminal_does_not_stop_the_flight(monkeypatch):
+    previous = signal.getsignal(signal.SIGHUP)
+    hangups = []
+
+    def hang_up_then_stop():
+        os.kill(os.getpid(), signal.SIGHUP)
+        hangups.append(True)
+        raise KeyboardInterrupt
+
+    code, hw, _ = run_main(monkeypatch, hang_up_then_stop)
+    assert hangups and code == 0                 # the loop ran on after the signal
+    assert hw.motors.calls[-3:] == ["stop", "disarm", "close"]
+    assert signal.getsignal(signal.SIGHUP) == previous
+
+
+def console_logger(fd):
+    handler = drone.ConsoleHandler(fd)
+    logger = logging.Logger("console-test")
+    logger.addHandler(handler)
+    return logger, handler
+
+
+def test_console_shows_everything_logged_before_close():
+    read_end, write_end = os.pipe()
+    logger, handler = console_logger(write_end)
+    logger.warning("Disarmed: %s", "RC lost")
+    logger.warning("second")
+    handler.close()
+    assert os.read(read_end, 1000) == b"Disarmed: RC lost\nsecond\n"
+    os.close(read_end)
+    os.close(write_end)
+
+
+def test_stalled_terminal_never_blocks_the_caller():
+    read_end, write_end = os.pipe()              # nobody reads: writes block once it is full
+    logger, handler = console_logger(write_end)
+    start = time.monotonic()
+    for _ in range(3000):
+        logger.warning("x" * 200)
+    handler.close()
+    assert time.monotonic() - start < 3.0
+    os.close(read_end)                           # frees the writer thread
+    handler._lines.put(None, timeout=5.0)
+    handler._thread.join(timeout=5.0)
+    assert not handler._thread.is_alive()
+    os.close(write_end)
+
+
+def test_dead_terminal_is_ignored():
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    logger, handler = console_logger(write_end)
+    logger.warning("nobody sees this")
+    handler.close()
+    assert not handler._thread.is_alive()
+    os.close(write_end)
 
 
 def test_dry_run_flag_reaches_hardware_setup(monkeypatch):

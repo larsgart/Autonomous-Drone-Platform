@@ -122,6 +122,45 @@ def test_loop_notices_when_the_bridge_disarms_itself():
     assert ("ESC_ARM_DISARM", [1]) not in f.firmware.frames
 
 
+def test_short_spi_error_does_not_drop_the_drone():
+    f = BridgeFlight()
+    f.take_off()
+    height = f.sim.pos[1]
+    f.firmware.fail_transfers = True
+    f.run(config.BRIDGE_ERROR_TIMEOUT_S - f.period)
+    f.firmware.fail_transfers = False
+    f.run(1.0)
+    assert f.fc.phase is Phase.FLYING and f.firmware.armed
+    assert f.firmware.watchdog_trips == 0
+    assert f.sim.pos[1] == pytest.approx(height, abs=0.1)
+    f.firmware.fail_transfers = True             # the time starts again with each error
+    f.run(config.BRIDGE_ERROR_TIMEOUT_S - f.period)
+
+
+@pytest.mark.parametrize("ground", [True, False], ids=["settling", "flying"])
+def test_lasting_spi_error_ends_the_loop_before_the_watchdog_trips(ground):
+    f = BridgeFlight()
+    f.flip_arm_switch() if ground else f.take_off()
+    f.firmware.fail_transfers = True
+    start = f.clock.t
+    with pytest.raises(OSError, match="bus gone"):
+        f.run(1.0)
+    assert f.clock.t - start == pytest.approx(config.BRIDGE_ERROR_TIMEOUT_S, abs=2 * f.period)
+    assert config.BRIDGE_ERROR_TIMEOUT_S < eb.MOTOR_CMD_TIMEOUT_S / 2
+
+
+def test_failed_status_read_alone_does_not_disarm():
+    f = BridgeFlight()
+    f.take_off()
+
+    def broken_read():
+        raise OSError("bus glitch")
+
+    f.fc.motors.is_armed = broken_read
+    f.run(3 * config.BRIDGE_STATUS_PERIOD_S)
+    assert f.fc.phase is Phase.FLYING
+
+
 class FakeSpiDev:
     """spidev.SpiDev with nothing on the bus: MISO reads 0xFF."""
 

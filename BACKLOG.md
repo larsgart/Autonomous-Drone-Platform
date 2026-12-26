@@ -1,10 +1,11 @@
 # Backlog
 
-Follow-ups from a review of the LQR refactor (commits `f0ad5b0`..`92aab87`)
-on 2026-12-24 and of the whole repo on 2026-12-26. Landed items are removed; the others keep their numbers, so the
-numbers do not give the order: the list is sorted by priority. Read
-[CONTEXT.md](CONTEXT.md) first for frames, signs and the arming state machine. Delete an item when it
-lands, and update CONTEXT.md / README.md where they describe the old behaviour.
+Follow-ups from a review of the LQR refactor (commits `f0ad5b0`..`92aab87`) on
+2026-12-24 and of the whole repo on 2026-12-26. The list is sorted by priority.
+Landed items are removed and the others keep their numbers, so the numbers do
+not give the order. Read [CONTEXT.md](CONTEXT.md) first for frames, signs and
+the arming state machine. Delete an item when it lands, and update CONTEXT.md /
+README.md where they describe the old behaviour.
 
 Rules that apply to every item:
 
@@ -15,48 +16,11 @@ Rules that apply to every item:
 - Every armed tick must still send exactly one watchdog-feeding command.
 - Numbers proposed below are starting points, not measured values.
 
-Before any untethered flight: everything under "Before the bench session" and
-"Before the first flight", then a tethered test of the blind descent (item 8).
-
-## Before the bench session
-
-### 11. Motor pulses are lost at equal speeds
-
-**Problem.** `TCC0_Handler()` in `Motors.c` clears flags with
-`INTFLAG.reg |= ...`. The register is write-one-to-clear, so that clears every
-flag that is set. When motors match in the same instant only the first gets
-its falling edge; the others stay high. Arming and idle always send equal
-speeds. Reproduced by running the handler against a simulated register, not
-on the board.
-
-**Change.** Clear with `=`. Test the handler on the host with equal, paired
-and different speeds. Scope all four pins at equal speeds.
-
-### 12. A lost SSH session drops the drone
-
-**Problem.** `drone.py` handles SIGTERM but not SIGHUP: when the terminal goes
-away it dies without its shutdown steps (reproduced), and the bridge watchdog
-cuts the motors. A stalled terminal can also block the control loop, because
-warnings are written to it from there.
-
-**Change.** Ignore SIGHUP, and write the console from its own thread.
-
-### 14. One failed SPI transfer ends the flight
-
-**Problem.** An `OSError` from a motor command leaves `step()` and ends
-`drone.py` (reproduced), so the drone falls.
-
-**Change.** Ride out errors for a time well below `MOTOR_CMD_TIMEOUT_S`, then
-give up as today. A failed arm-status read alone must not disarm.
-
-### 15. Nothing catches a hung firmware loop
-
-**Problem.** The command watchdog runs in the main loop it guards. If that
-loop hangs, the pulse interrupt keeps the motors at their last speed.
-Firmware 1.2, which has no command watchdog at all, is still accepted.
-
-**Change.** Enable the SAMD21 hardware watchdog, fed once per loop pass, and
-refuse old firmware.
+Start with the bench procedure in README.md. It needs firmware 1.4: scope all
+four motor pulses at equal speeds, and check that the hardware watchdog never
+resets the XIAO in normal use. Before any untethered flight, do everything
+under "Before the first flight" and then a tethered test of the blind descent
+(item 8).
 
 ## Before the first flight
 

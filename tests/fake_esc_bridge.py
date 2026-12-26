@@ -10,11 +10,11 @@ WATCHDOG_FEEDERS = {"ESC_ARM_DISARM", "MOTOR_SPEEDS", "MOTOR_STOP"}
 class FakeBridge:
     """Mimics the firmware's command handling and two-transfer register reads.
 
-    With `clock`, also models the firmware 1.3 command watchdog: armed and no
+    With `clock`, also models the firmware's command watchdog: armed and no
     arm/speeds/stop command for MOTOR_CMD_TIMEOUT_S -> disarm and zero.
     """
 
-    def __init__(self, version=(1, 3), honours_arm=True, clock=None):
+    def __init__(self, version=(1, 4), honours_arm=True, clock=None):
         self.version = version
         self.honours_arm = honours_arm
         self.clock = clock

@@ -62,9 +62,6 @@ def ask(prompt, choices):
 
 def check_watchdog(bridge, streamer, percent):
     """Spin all motors, stop streaming without disarming, expect the bridge to cut them."""
-    if bridge.firmware_version() < esc_bridge.FIRST_WATCHDOG_FIRMWARE:
-        print("Watchdog: SKIPPED, this firmware has none.")
-        return
     input("Press Enter to spin all motors, then stop sending commands (watchdog test)...")
     streamer.speeds = [percent] * 4
     time.sleep(1.0)

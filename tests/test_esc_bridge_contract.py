@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / "Seeed_XIAO" / "Jetson_ESC_Bridge"
 SPI_H = (FIRMWARE / "lib" / "Jetson_SPI" / "Jetson_SPI.h").read_text()
 SPI_C = (FIRMWARE / "lib" / "Jetson_SPI" / "Jetson_SPI.c").read_text()
+MOTORS_C = (FIRMWARE / "lib" / "Motors" / "Motors.c").read_text()
 MAIN = (FIRMWARE / "src" / "main.cpp").read_text()
 
 
@@ -124,8 +125,6 @@ def test_motor_speed_range():
 def test_firmware_version_is_supported():
     version = tuple(int(v) for v in re.search(r"FIRMWARE_VERSION\[2\]\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*\}", MAIN).groups())
     assert version in eb.SUPPORTED_FIRMWARE_VERSIONS
-    has_watchdog = "MOTOR_CMD_TIMEOUT_MS" in MAIN
-    assert has_watchdog == (version >= eb.FIRST_WATCHDOG_FIRMWARE)
 
 
 def test_motor_command_watchdog_timeout():
@@ -317,3 +316,80 @@ def test_watchdog_streamed_commands_keep_it_armed_across_millis_wrap(firmware_wa
     last = (start + 20 * 199) % 2**32
     tail = firmware_watchdog(*ops, f"t{last + 200}", f"t{last + 300}")
     assert tail[-2][0] == 1 and tail[-1] == (0, 0)
+
+
+def test_hardware_watchdog_is_started_last_and_fed_only_by_the_loop():
+    """It must stop being fed when loop() hangs, and must not trip during setup()."""
+    code = strip_comments(MAIN)
+    assert code.count("watchdog_init();") == code.count("watchdog_feed();") == 1
+    assert re.search(r"\bwatchdog_init\(\);", c_block(code, r"void setup\(\)"))
+    assert re.search(r"\bwatchdog_feed\(\);", c_block(code, r"void loop\(\)"))
+    setup = c_block(code, r"void setup\(\)")
+    assert all(setup.index(init) < setup.index("watchdog_init();")
+               for init in ("jetson_spi_init();", "monitoring_init();", "motors_init();", "status_led_init();"))
+
+
+# ---------------------------------------------------------------- motor pulse interrupt on the host
+
+PULSE_PRELUDE = """
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define PORTA 0
+#define PORT_PA02 (1u << 2)
+#define PORT_PA08 (1u << 8)
+#define PORT_PA10 (1u << 10)
+#define PORT_PA11 (1u << 11)
+#define TCC_INTFLAG_OVF 1u
+#define TCC_INTFLAG_MC0 2u
+#define TCC_INTFLAG_MC1 4u
+#define TCC_INTFLAG_MC2 8u
+#define TCC_INTFLAG_MC3 16u
+typedef union { struct { uint32_t OVF:1, MC0:1, MC1:1, MC2:1, MC3:1; } bit; uint32_t reg; } Flags;
+static struct { Flags INTFLAG; } tcc0, *TCC0 = &tcc0;
+static struct { bool armed; bool debug_mode; } motors = {true, false};
+static uint32_t pins;
+"""
+
+PULSE_MAIN = """
+/* argv: sets of interrupt flags raised together, one interrupt each.
+   Prints the pins still high as motors 1-4, then the flags left pending. */
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    TCC0->INTFLAG.reg |= (uint32_t) strtoul(argv[i], NULL, 0);
+    TCC0_Handler();
+    printf("%d %d %d %d %u\\n", !!(pins & PORT_PA08), !!(pins & PORT_PA11), !!(pins & PORT_PA10),
+           !!(pins & PORT_PA02), TCC0->INTFLAG.reg);
+  }
+  return 0;
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def pulse_interrupt(tmp_path_factory):
+    """Compile the firmware's own interrupt handler. Plain memory cannot do
+    write-one-to-clear, so writes to those registers are rewritten."""
+    code = c_block(strip_comments(MOTORS_C), r"void TCC0_Handler\(void\)")
+    flags = "TCC0->INTFLAG.reg"
+    code = re.sub(r"TCC0->INTFLAG\.reg\s*\|=\s*([^;]+);", rf"{flags} &= ~({flags} | (\1));", code)
+    code = re.sub(r"TCC0->INTFLAG\.reg\s*=\s*([^;]+);", rf"{flags} &= ~(\1);", code)
+    code = re.sub(r"PORT->Group\[PORTA\]\.OUTSET\.reg\s*=\s*([^;]+);", r"pins |= (\1);", code)
+    code = re.sub(r"PORT->Group\[PORTA\]\.OUTCLR\.reg\s*=\s*([^;]+);", r"pins &= ~(\1);", code)
+    return host_program(tmp_path_factory, PULSE_PRELUDE + code + PULSE_MAIN, {})
+
+
+OVERFLOW, MATCH = 1, (2, 4, 8, 16)
+
+
+@pytest.mark.parametrize("matches", [
+    [sum(MATCH)],                               # all equal: arming, idle
+    [MATCH[0] | MATCH[1], MATCH[2] | MATCH[3]],  # pairs: pure roll or pitch
+    [MATCH[1] | MATCH[3], MATCH[0] | MATCH[2]],
+    list(MATCH),
+], ids=["all-equal", "pairs", "other-pairs", "all-different"])
+def test_every_motor_pulse_ends_whatever_the_speeds(pulse_interrupt, matches):
+    first, *rest = pulse_interrupt(*(str(flags) for flags in [OVERFLOW, *matches]))
+    assert first == (1, 1, 1, 1, 0)
+    assert rest[-1] == (0, 0, 0, 0, 0)

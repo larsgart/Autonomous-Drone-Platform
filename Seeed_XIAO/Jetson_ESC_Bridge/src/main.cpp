@@ -3,6 +3,7 @@
 #include <Monitoring.h>
 #include <Motors.h>
 #include <Status_LED.h>
+#include <Watchdog.h>
 
 // Debug
 // #define ENABLE_SERIAL_DEBUG // Uncomment to enable serial debugging
@@ -19,7 +20,7 @@
 #define DEBUG_STATUS_REG      0x08
 
 // Constants
-const uint8_t FIRMWARE_VERSION[2] = {1, 3}; // Firmware version 1.3 (1.2 + motor command watchdog)
+const uint8_t FIRMWARE_VERSION[2] = {1, 4}; // Firmware version 1.4 (1.3 + hardware watchdog, equal motor speeds fixed)
 const unsigned long MOTOR_CMD_TIMEOUT_MS = 250; // Disarm if armed and no motor command for this long
 
 // Variables
@@ -218,6 +219,7 @@ void setup() {
   monitoring_init();
   motors_init();
   status_led_init();
+  watchdog_init();
   #ifdef ENABLE_SERIAL_DEBUG
     if (serial_initialized) {
       Serial.println("Peripherals initialized successfully");
@@ -262,4 +264,6 @@ void loop() {
     status_led.active = motors.armed;
   }
   set_led_state();
+
+  watchdog_feed();
 }

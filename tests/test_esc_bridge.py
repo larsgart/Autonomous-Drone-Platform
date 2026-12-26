@@ -1,6 +1,5 @@
 """Behaviour of models/esc_bridge.py against a fake bridge (no hardware needed)."""
 
-import logging
 import math
 import sys
 from pathlib import Path
@@ -35,7 +34,7 @@ def test_self_check_leaves_debug_mode_and_disarms(fake):
     assert not fake.armed and fake.speeds == [0] * 4
 
 
-@pytest.mark.parametrize("version", [(0xFF, 0xFF), (0x00, 0x00), (2, 0)])
+@pytest.mark.parametrize("version", [(0xFF, 0xFF), (0x00, 0x00), (2, 0), (1, 2), (1, 3)])
 def test_self_check_rejects_wrong_or_missing_bridge(version):
     fake = FakeBridge(version=version)
     with pytest.raises(eb.EscBridgeError, match="firmware version"):
@@ -53,12 +52,6 @@ def test_self_check_rejects_bridge_that_stays_armed():
 
     with pytest.raises(eb.EscBridgeError, match="armed"):
         eb.EscBridge(spi=StuckArmed())
-
-
-def test_old_firmware_without_watchdog_is_accepted_with_warning(caplog):
-    with caplog.at_level(logging.WARNING):
-        eb.EscBridge(spi=FakeBridge(version=(1, 2)))
-    assert "watchdog" in caplog.text
 
 
 def test_arm_reads_back_status(bridge, fake):
@@ -145,7 +138,7 @@ def test_stop_zeroes_but_stays_armed(bridge, fake):
 
 
 def test_telemetry_units(bridge):
-    assert bridge.firmware_version() == (1, 3)
+    assert bridge.firmware_version() == (1, 4)
     assert bridge.battery_voltage() == pytest.approx(16.8)
     assert bridge.esc_current() == pytest.approx(12.345)
     assert bridge.jetson_current() == pytest.approx(1.5)

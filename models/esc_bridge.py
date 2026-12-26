@@ -17,7 +17,7 @@ The firmware silently drops frames with a bad CRC, unknown command or (for
 MOTOR_SPEEDS) any value above MOTOR_SPEED_MAX, ignores MOTOR_SPEEDS while
 disarmed, and has no acknowledgements: state is confirmed by reading registers.
 
-Firmware 1.3+ disarms on its own if armed and no arm/speeds/stop command has
+The firmware disarms on its own if armed and no arm/speeds/stop command has
 arrived for MOTOR_CMD_TIMEOUT_S, so callers must stream output_speeds() (or stop()).
 
 The protocol constants below are pinned to the firmware sources by
@@ -52,7 +52,7 @@ CRC_INIT = 0xFFFF
 CRC_POLY = 0x1021
 READ_PAD_BYTES = 4
 MOTOR_SPEED_MAX = 1999  # firmware speed units; 0 = 1000 us pulse, 1999 = ~2000 us
-MOTOR_CMD_TIMEOUT_S = 0.250  # firmware 1.3+ watchdog (MOTOR_CMD_TIMEOUT_MS)
+MOTOR_CMD_TIMEOUT_S = 0.250  # firmware watchdog (MOTOR_CMD_TIMEOUT_MS)
 
 COMMANDS = {
     "DEBUG_MODE":     Command(0x00, 1),
@@ -75,9 +75,9 @@ REGISTERS = {
     "DEBUG_STATUS":     Register(0x08, 1),  # 1 = debug mode
 }
 
-# Firmware versions speaking exactly this protocol. 1.2 lacks the command watchdog.
-SUPPORTED_FIRMWARE_VERSIONS = {(1, 2), (1, 3)}
-FIRST_WATCHDOG_FIRMWARE = (1, 3)
+# Firmware versions that speak exactly this protocol and are safe to fly. 1.2 has
+# no command watchdog; up to 1.3, motors with equal speeds lose their pulses.
+SUPPORTED_FIRMWARE_VERSIONS = {(1, 4)}
 
 # ---- SPI link ----
 SPI_BUS = 0
@@ -240,11 +240,9 @@ class EscBridge:
         if version not in SUPPORTED_FIRMWARE_VERSIONS:
             raise EscBridgeError(
                 f"ESC bridge firmware version read returned {version}, expected one of "
-                f"{sorted(SUPPORTED_FIRMWARE_VERSIONS)}; check SPI wiring, power and flashed firmware")
+                f"{sorted(SUPPORTED_FIRMWARE_VERSIONS)}; flash the current firmware, or check SPI wiring and power")
         if self.is_armed() or self.is_debug_mode():
             raise EscBridgeError("ESC bridge still armed or in debug mode after DEBUG_MODE off")
-        if version < FIRST_WATCHDOG_FIRMWARE:
-            log.warning("ESC bridge firmware %d.%d has no command watchdog", *version)
         log.info("ESC bridge firmware %d.%d OK", *version)
         return version
 

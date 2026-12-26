@@ -184,6 +184,9 @@ VELOCITY_FILTER_CUTOFF_HZ = 8.0     # low-pass on camera finite-difference veloc
 MAX_POSE_SPEED = 10.0               # m/s
 ACTUATOR_PERIOD_S = 0.020           # ESC PWM update (50 Hz firmware); sim holds commands this long
 ESC_ARM_SETTLE_S = 3.0              # zero throttle after arm() before ESCs respond
+# SPI errors shorter than this are ridden out in flight; longer ones end the
+# program. Must stay below the bridge's command watchdog, which cuts the motors.
+BRIDGE_ERROR_TIMEOUT_S = 0.1
 BRIDGE_STATUS_PERIOD_S = 0.1        # while armed, read back the bridge's arm status this often
 
 # --------------------------------------------------------------------------
@@ -223,19 +226,17 @@ def hardware_checks() -> list[HardwareCheck]:
                      for name, s in zip(MOTOR_NAMES, PROP_SPIN_CCW))
     rate_unit = "deg/s" if GYRO_IN_DEG_PER_S else "rad/s"
     newest = max(esc_bridge.SUPPORTED_FIRMWARE_VERSIONS)
-    no_watchdog = sorted(v for v in esc_bridge.SUPPORTED_FIRMWARE_VERSIONS
-                         if v < esc_bridge.FIRST_WATCHDOG_FIRMWARE)
     return [
         HardwareCheck(
             "ESC bridge firmware version", "%d.%d" % newest, MOTOR_TOOL,
             f"The tool prints the version it reads; the client refuses any version not in "
-            f"{sorted(esc_bridge.SUPPORTED_FIRMWARE_VERSIONS)}. Expect {newest[0]}.{newest[1]}; "
-            f"{', '.join('%d.%d' % v for v in no_watchdog)} still works but has no command "
-            f"watchdog: flash the current firmware first."),
+            f"{sorted(esc_bridge.SUPPORTED_FIRMWARE_VERSIONS)}. Expect {newest[0]}.{newest[1]}: "
+            f"flash the current firmware first."),
         HardwareCheck(
             "ESC pulse endpoints (esc_bridge.MOTOR_SPEED_MAX)", esc_bridge.MOTOR_SPEED_MAX,
             "oscilloscope / logic analyser",
-            f"Probe PA8, PA11, PA10, PA2. Disarmed: no pulses. Armed at 0 %: 50 Hz, 1000 us. "
+            f"Probe PA8, PA11, PA10, PA2. Disarmed: no pulses. Armed at 0 %, "
+            f"where all speeds are equal: 50 Hz, 1000 us on all four. "
             f"A motor at P % (the tool's --percent): ~1000 + 10 * P us (firmware: 1000 us + "
             f"speed / 2, speed 0..{esc_bridge.MOTOR_SPEED_MAX}). The ESCs' throttle endpoints "
             f"must be calibrated to 1000..2000 us."),

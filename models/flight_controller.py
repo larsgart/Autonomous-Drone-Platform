@@ -141,6 +141,7 @@ class FlightController:
         self._tilted_samples = 0  # consecutive new IMU samples beyond TILT_CUTOFF
         self._armed_at = float("-inf")
         self._next_status_check = float("-inf")
+        self._bridge_failing_since: float | None = None
         self._descent_ends = float("-inf")
         self._tracking_back = False  # reported once per descent
         self._clear_command()
@@ -203,13 +204,13 @@ class FlightController:
         if now >= self._next_status_check:
             self._next_status_check = now + config.BRIDGE_STATUS_PERIOD_S
             # Replies carry no CRC: confirm before disarming on one read.
-            if not self.motors.is_armed() and not self.motors.is_armed():
+            if self._bridge_disarmed():
                 self._disarm("motor bridge reports disarmed (command watchdog or MCU reset?)")
                 return
         if self.phase is Phase.SETTLING:
             if now - self._armed_at < config.ESC_ARM_SETTLE_S:
                 self.speeds = [0.0] * 4
-                self.motors.stop()
+                self._command_motors(self.motors.stop)
                 return
             self.phase = Phase.IDLE
         if self.phase is Phase.IDLE:
@@ -281,7 +282,32 @@ class FlightController:
 
     def _output(self, speeds) -> None:
         self.speeds = list(speeds)
-        self.motors.output_speeds(self.speeds)
+        self._command_motors(lambda: self.motors.output_speeds(self.speeds))
+
+    def _command_motors(self, send) -> None:
+        """Send this tick's motor command. The next one follows in 5 ms, so a
+        short SPI error is no reason to drop the drone; one that lasts is raised."""
+        now = self.clock()
+        try:
+            send()
+        except OSError as e:
+            if self._bridge_failing_since is None:
+                self._bridge_failing_since = now
+                log.warning("Motor command failed: %r", e)
+                self.telemetry.event(now, "Motor command failed")
+            elif now - self._bridge_failing_since >= config.BRIDGE_ERROR_TIMEOUT_S:
+                raise
+        else:
+            if self._bridge_failing_since is not None:
+                log.warning("Motor commands work again after %.0f ms", (now - self._bridge_failing_since) * 1e3)
+                self._bridge_failing_since = None
+
+    def _bridge_disarmed(self) -> bool:
+        try:
+            return not self.motors.is_armed() and not self.motors.is_armed()
+        except OSError as e:
+            log.warning("Arm status read failed: %r", e)  # the motor commands decide when to give up
+            return False
 
     def _refuse_arming(self, reason: str) -> None:
         log.warning("Arming refused: %s", reason)
@@ -298,6 +324,7 @@ class FlightController:
             self.motors.disarm()
             return
         log.info("Armed; ESCs settling for %.1f s", config.ESC_ARM_SETTLE_S)
+        self._bridge_failing_since = None
         self.controller.reset()
         self._armed_at = self.clock()
         self._next_status_check = self._armed_at + config.BRIDGE_STATUS_PERIOD_S  # arm() just confirmed it

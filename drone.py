@@ -7,15 +7,19 @@ Entry point.
                                  on another machine; works with --dry-run
 
 Motors are stopped, disarmed and closed on every exit path: normal return,
-exception, Ctrl-C and SIGTERM.
+exception, Ctrl-C and SIGTERM. Losing the terminal (SSH) does not stop the
+flight: the pilot has the RC, and `pkill -f drone.py` ends the program.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import os
+import queue
 import signal
 import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -81,11 +85,47 @@ def _raise_on_sigterm(signum, frame):
     raise SystemExit(f"signal {signum}")
 
 
+class ConsoleHandler(logging.Handler):
+    """Writes to stderr from its own thread. A terminal over a stalled network
+    blocks whoever writes to it, which must not be the control loop."""
+
+    def __init__(self, fd: int = 2):
+        super().__init__()
+        self._fd = fd
+        self._lines: queue.Queue = queue.Queue(maxsize=1000)
+        self._thread = threading.Thread(target=self._write, name="console", daemon=True)
+        self._thread.start()
+
+    def emit(self, record) -> None:
+        try:
+            self._lines.put_nowait(self.format(record) + "\n")
+        except queue.Full:
+            pass  # it is in the log file
+        except Exception:
+            self.handleError(record)
+
+    def _write(self) -> None:
+        while (line := self._lines.get()) is not None:
+            try:
+                os.write(self._fd, line.encode(errors="replace"))
+            except OSError:
+                pass  # the terminal is gone
+
+    def close(self) -> None:
+        """Show what is left, but do not wait for a stalled terminal."""
+        try:
+            self._lines.put_nowait(None)
+            self._thread.join(timeout=1.0)
+        except queue.Full:
+            pass
+        super().close()
+
+
 def _setup_logging() -> None:
     """Everything to Logs/, warnings and errors (arming refusals, failsafes,
     a failed bridge self-check) also to the console."""
     Path("Logs").mkdir(exist_ok=True)
-    console = logging.StreamHandler()
+    console = ConsoleHandler()
     console.setLevel(logging.WARNING)
     logging.basicConfig(
         level=logging.DEBUG,
@@ -104,7 +144,8 @@ def main(argv=None) -> int:
                         help=f"serve a live view to the network (default port {LIVE_PORT})")
     args = parser.parse_args(argv)
 
-    previous = signal.signal(signal.SIGTERM, _raise_on_sigterm)
+    previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _raise_on_sigterm),
+                signal.SIGHUP: signal.signal(signal.SIGHUP, signal.SIG_IGN)}
     hw = Hardware()
     telemetry = NullTelemetry()
     try:
@@ -124,7 +165,8 @@ def main(argv=None) -> int:
     finally:
         hw.close()
         telemetry.close()
-        signal.signal(signal.SIGTERM, previous)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 if __name__ == "__main__":

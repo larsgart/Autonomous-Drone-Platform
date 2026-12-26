@@ -18,7 +18,7 @@ against a fake of the firmware only. See [Status](#status).
 | NVIDIA Jetson | Runs `drone.py`. |
 | ZED stereo camera with IMU | Connected to the Jetson. Mounted level, lens facing the nose. |
 | FlySky receiver, iBUS output | Jetson UART at `RC_PORT` (`/dev/ttyTHS1`). Transmitter needs a switch on CH5. |
-| Seeed XIAO SAMD21 ESC bridge | SPI slave on Jetson `/dev/spidev0.0`. XIAO pins: MISO PA04, SCK PA05, CS PA06, MOSI PA07. Firmware: `Seeed_XIAO/Jetson_ESC_Bridge/` (1.3). |
+| Seeed XIAO SAMD21 ESC bridge | SPI slave on Jetson `/dev/spidev0.0`. XIAO pins: MISO PA04, SCK PA05, CS PA06, MOSI PA07. Firmware: `Seeed_XIAO/Jetson_ESC_Bridge/` (1.4). |
 | Four ESCs, X frame | 50 Hz PWM from XIAO PA8, PA11, PA10, PA2 (firmware motors 1-4). Endpoints calibrated to 1000-2000 us. |
 
 Which firmware channel drives which motor is `CHANNEL_TO_LOGICAL` in
@@ -160,6 +160,8 @@ uv run python drone.py
   had: brake with them. The throttle stick does nothing. **Switch off at
   touchdown**: the motors otherwise run on for seconds.
 - No landing detection: switch off after touchdown.
+- Losing the SSH session does not stop the flight. Land with the RC, then end
+  the program with `pkill -f drone.py`.
 - Warnings go to the console, the full log to `Logs/`. Every run also writes
   `Logs/flight_<time>.csv`, one row per control tick (about 6 MB per minute).
 
@@ -189,6 +191,11 @@ hardware-dependent each have a bench check; changing one means rerunning it.
 - RC loss is detected only if the receiver stops sending iBUS frames or drops
   CH5. Many FlySky receivers keep sending; set the receiver failsafe (bench
   step 4).
-- Firmware 1.3 (command watchdog) builds but has not been flashed. 1.2 is
-  accepted with a warning and has no watchdog.
+- Firmware 1.4 builds but has not been flashed, and `drone.py` refuses anything
+  older: flash it first. Two parts need a check on the board, props off: all
+  four motor pulses with a scope at equal speeds (up to 1.3 only motor 1's
+  pulse ended), and that the new hardware watchdog never resets the XIAO in
+  normal use.
+- Riding out short SPI errors and a lost or stalled SSH session is tested with
+  fakes only.
 - Battery and current telemetry from the bridge are wrong and unused.

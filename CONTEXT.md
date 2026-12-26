@@ -110,10 +110,17 @@ back to `FLYING`). Every phase can go to `DISARMED`.
 - In `FLYING`, a pose older than `POSE_HOLD_S` stops climb control: the
   collective holds hover thrust until a pose arrives or `POSE_TIMEOUT_S`.
 - Every armed tick sends exactly one watchdog-feeding command (speeds or
-  stop; the arming tick sends arm, then stop). Firmware 1.3+ disarms itself
+  stop; the arming tick sends arm, then stop). The firmware disarms itself
   after `MOTOR_CMD_TIMEOUT_S` without one, which covers a hung or killed
   `drone.py`.
-- Any exception in the loop (SPI or ZED error) ends `drone.py`; the shutdown
+- If the firmware's main loop hangs, the hardware watchdog resets the XIAO
+  after 125 ms and it comes back disarmed. The command watchdog cannot catch
+  that: it runs in the same loop.
+- SPI errors (`OSError`) on motor commands are ridden out for up to
+  `BRIDGE_ERROR_TIMEOUT_S`; the ESCs hold the last speed meanwhile.
+- Losing the terminal (SIGHUP) is ignored, and the console is written from its
+  own thread, so a stalled SSH session cannot block the loop.
+- Any other exception in the loop, or a longer SPI error, ends `drone.py`; the shutdown
   path disarms. Fail-stop: in the air the drone drops.
 - The pose thread waits `POSE_RETRY_S` after a failed grab and drops
   non-finite poses, poses whose timestamp does not advance and poses that
@@ -131,20 +138,22 @@ two transfers: the request, then pad bytes and the value. No
 acknowledgements: state is confirmed by reading registers. The client leaves
 `MIN_TRANSFER_GAP_S` between transfers. `EscBridge()` self-checks (leave
 debug mode, read firmware version, confirm disarmed) and raises
-`EscBridgeError` on failure. Firmware 1.2 is accepted with a "no watchdog"
-warning.
+`EscBridgeError` on failure. Only firmware 1.4 is accepted: 1.2 has no command
+watchdog, and up to 1.3 motors with equal speeds lose their pulses.
 
 `tests/test_esc_bridge_contract.py` pins the client to the firmware sources:
 command IDs and lengths, register addresses and lengths, pad bytes, speed
-range, version vs watchdog, watchdog timeout, CRC init and table. It also
-compiles the firmware's packet parser and command watchdog with the host C
-compiler, feeds the parser client-encoded frames and runs the watchdog
-through timeout and `millis()` wrap. Without a C compiler these cases skip
+range, version, watchdog timeout, CRC init and table. It also compiles the
+firmware's packet parser, command watchdog and motor pulse interrupt with the
+host C compiler, feeds the parser client-encoded frames, runs the watchdog
+through timeout and `millis()` wrap, and checks that every pulse ends at equal
+speeds. Without a C compiler these cases skip
 rather than fail. Renumbering a firmware command must fail this test.
 
 ## Unverified on hardware
 
-- Firmware 1.3 builds but has not been flashed.
+- Firmware 1.4 builds but has not been flashed. Scope all four pulses at equal
+  speeds, and check that the hardware watchdog does not reset it in normal use.
 - Every entry of `hardware_checks()`. `CHANNEL_TO_LOGICAL` came from an
   earlier SPI client; `PROP_SPIN_CCW` was inferred from the PID on `main`.
 - The yaw stick convention (right = clockwise) is the opposite of both

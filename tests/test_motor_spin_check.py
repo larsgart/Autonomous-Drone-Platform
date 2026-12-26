@@ -44,8 +44,3 @@ def test_swapped_wiring_suggests_the_fix(monkeypatch, capsys):
     swapped = tuple({0: 1, 1: 0}.get(m, m) for m in c2l)
     assert f"CHANNEL_TO_LOGICAL should be {swapped}: edit" in out
     assert out.count("MISMATCH") == 2  # positions only; spins match their physical motors
-
-
-def test_firmware_without_watchdog_skips_that_step(monkeypatch, capsys):
-    out = run_tool(monkeypatch, capsys, FakeBridge(version=(1, 2)), correct_answers([0, 1, 2, 3])[:-1])
-    assert "Watchdog: SKIPPED" in out
