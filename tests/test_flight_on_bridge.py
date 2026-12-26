@@ -181,7 +181,7 @@ class FakeSpiDev:
         self.closed = True
 
 
-def test_missing_bridge_aborts_startup_before_rc_and_camera(monkeypatch):
+def test_missing_bridge_aborts_startup_before_rc_and_camera(monkeypatch, airframe_measured):
     import models.rx
     import models.zed
 

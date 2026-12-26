@@ -329,7 +329,7 @@ def raising(exc):
     (raising(KeyboardInterrupt), 0),
     (lambda: os.kill(os.getpid(), signal.SIGTERM), 0),
 ], ids=["exception", "keyboard_interrupt", "sigterm"])
-def test_every_exit_stops_disarms_and_closes(monkeypatch, action, expected_code):
+def test_every_exit_stops_disarms_and_closes(monkeypatch, airframe_measured, action, expected_code):
     previous = signal.getsignal(signal.SIGTERM)
     code, hw, _ = run_main(monkeypatch, action)
     assert code == expected_code
@@ -338,7 +338,7 @@ def test_every_exit_stops_disarms_and_closes(monkeypatch, action, expected_code)
     assert signal.getsignal(signal.SIGTERM) == previous
 
 
-def test_losing_the_terminal_does_not_stop_the_flight(monkeypatch):
+def test_losing_the_terminal_does_not_stop_the_flight(monkeypatch, airframe_measured):
     previous = signal.getsignal(signal.SIGHUP)
     hangups = []
 
@@ -411,7 +411,7 @@ def zed_fails_to_open(monkeypatch):
     monkeypatch.setattr(models.zed, "ZedCamera", raising(RuntimeError("ZED open failed")))
 
 
-def test_failure_after_motors_open_still_closes_motors(monkeypatch, zed_fails_to_open):
+def test_failure_after_motors_open_still_closes_motors(monkeypatch, zed_fails_to_open, airframe_measured):
     motors = FakeMotors()
     monkeypatch.setattr(drone, "_open_motors", lambda: motors)
     assert drone.main([]) == 1

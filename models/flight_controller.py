@@ -125,11 +125,12 @@ class Phase(enum.Enum):
 
 class FlightController:
     def __init__(self, state_source: StateEstimator, rc: IbusReader, motors: MotorOutput,
-                 clock=time.monotonic, telemetry=None):
+                 clock=time.monotonic, telemetry=None, ground_only: bool = False):
         self.state_source = state_source
         self.rc = rc
         self.motors = motors
         self.clock = clock
+        self.ground_only = ground_only  # for bench tests: idles, never takes off
         self.telemetry = telemetry or NullTelemetry()
         self.controller = VelocityController()
         self.descent = VisionLossDescent()
@@ -231,7 +232,7 @@ class FlightController:
                 return
             self.phase = Phase.IDLE
         if self.phase is Phase.IDLE:
-            if throttle_us(ch) <= config.THROTTLE_TAKEOFF_US:
+            if self.ground_only or throttle_us(ch) <= config.THROTTLE_TAKEOFF_US:
                 self._output([config.MOTOR_IDLE] * 4)
                 return
             log.info("Taking off")

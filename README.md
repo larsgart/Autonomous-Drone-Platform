@@ -131,12 +131,18 @@ Props off throughout. Each step's procedure is printed by the tools from
    `--percent`, `--seconds`. Probe the ESC pulses with a scope during this run.
 4. `uv run python tools/verify_zed.py`: ZED frame rate, gyro units and axes, acceleration
    sign, attitude and velocity signs, stick directions, arm switch, receiver failsafe.
-5. Measure mass, inertia, arm length and hover throttle; update
-   `models/config.py`; rerun step 1.
+5. `uv run python drone.py --props-off` (battery connected): arm and let the
+   motors idle for 10 minutes. They must never stop: this shows that the
+   hardware watchdog does not reset the XIAO in normal use. The motors never go
+   above idle in this mode, whatever the throttle.
 6. `uv run python drone.py --dry-run`: full loop with ZED and RC, arming and
    failsafes, no motor output. Add `--live` and carry the drone around by hand:
    the drone on screen must move, turn and tilt the same way. Cover the lenses
-   to check the blind descent (last entry of the checklist).
+   to check the blind descent, and turn the transmitter off to check the landing
+   (see the checklist).
+7. Measure mass, inertia, arm length, hover throttle and thrust slope; update
+   `models/config.py`; rerun step 1 and the tests. Then set
+   `AIRFRAME_MEASURED = True`: `drone.py` refuses to fly before that.
 
 First hovers tethered.
 
@@ -145,6 +151,8 @@ First hovers tethered.
 ```
 uv run python drone.py
 ```
+
+Refused while `AIRFRAME_MEASURED` in `models/config.py` is `False` (bench step 7).
 
 - Arm: throttle low, then flip the CH5 switch from off to on. Arming is
   refused without a state estimate or when tilted more than
@@ -200,7 +208,8 @@ hardware-dependent each have a bench check; changing one means rerunning it.
 - Unverified on hardware: every sign, unit and wiring constant in
   `hardware_checks()`, loop timing on the Jetson, and the Jetson setup above.
 - Airframe constants in `models/config.py` are placeholders. The stability
-  margin against them is narrow (see CONTEXT.md): measure before flying.
+  margin against them is narrow (see CONTEXT.md), so `drone.py` refuses to fly
+  until they are measured.
 - The blind descent after losing the camera is tested in simulation only, and
   its sink rate depends on the ZED's accelerometer. Try it tethered before
   any untethered flight.
@@ -211,7 +220,7 @@ hardware-dependent each have a bench check; changing one means rerunning it.
   older: flash it first. Two parts need a check on the board, props off: all
   four motor pulses with a scope at equal speeds (up to 1.3 only motor 1's
   pulse ended), and that the new hardware watchdog never resets the XIAO in
-  normal use.
+  normal use (bench step 5).
 - Riding out short SPI errors and a lost or stalled SSH session is tested with
   fakes only.
 - Battery and current telemetry from the bridge are wrong and unused.

@@ -26,6 +26,10 @@ list are in [README.md](README.md). Nothing has been flashed or flown;
   writing and the live view in that process, where they cannot hold the GIL.
   `drone.py` starts it before opening the hardware; it ends when the socket
   closes, so the log is finished even if `drone.py` is killed.
+- `drone.py` refuses real motors while `config.AIRFRAME_MEASURED` is `False`,
+  except with `--props-off`. That sets `FlightController.ground_only`, which
+  never leaves `IDLE`: keep it so, or it becomes a way around the refusal.
+  `--dry-run`, the simulator and the tools do not look at the constant.
 - While `run()` loops, `models/realtime.py` turns automatic garbage collection
   off (it collects while disarmed, and in flight only past
   `GC_PENDING_ARMED`), shortens Python's thread switch interval and asks for
@@ -201,9 +205,9 @@ Control:
   every yaw: in the simulator a half turn in 3 m/s wind drifts at up to about
   0.3 m/s and settles within about 5 s. It cannot see a biased velocity
   estimate.
-- No position hold, and no landing detection except after RC loss. After a landing without a disarm
-  the tilt trim can wind up, to `MAX_TILT_TRIM` at most, while the sticks are
-  off centre.
+- No position hold, and no landing detection except after RC loss. After a
+  landing without a disarm the tilt trim can wind up, to `MAX_TILT_TRIM` at
+  most, while the sticks are off centre.
 - The tilt cutoff also drops a drone that is knocked over in the air and could
   have righted itself. In the simulator a 170 deg flip at 3 m stays above
   65 deg for about 0.19 s and costs about 1 m of height;

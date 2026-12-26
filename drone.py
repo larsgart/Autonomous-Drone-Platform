@@ -3,8 +3,11 @@ Entry point.
 
     python3 drone.py             fly
     python3 drone.py --dry-run   run the full loop (ZED, RC, arming) without motor output
+    python3 drone.py --props-off arm and idle the real motors, never more, for bench tests
     python3 drone.py --live      also serve a live 3D view on port 8000, for a browser
-                                 on another machine; works with --dry-run
+                                 on another machine; works with the others
+
+Flying is refused until config.AIRFRAME_MEASURED is set.
 
 Motors are stopped, disarmed and closed on every exit path: normal return,
 exception, Ctrl-C and SIGTERM. Losing the terminal (SSH) does not stop the
@@ -24,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from models import config
 from models.estimator import PoseTracker, StateEstimator
 from models.flight_controller import FlightController, NullMotorOutput
 from models.telemetry import NullTelemetry, start_recorder
@@ -139,10 +143,19 @@ def _setup_logging() -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
-    parser.add_argument("--dry-run", action="store_true", help="no motor output")
+    bench = parser.add_mutually_exclusive_group()
+    bench.add_argument("--dry-run", action="store_true", help="no motor output")
+    bench.add_argument("--props-off", action="store_true",
+                       help="take the props off first: arms and idles the motors, but never takes off")
     parser.add_argument("--live", nargs="?", type=int, const=LIVE_PORT, metavar="PORT",
                         help=f"serve a live view to the network (default port {LIVE_PORT})")
     args = parser.parse_args(argv)
+    if not (config.AIRFRAME_MEASURED or args.dry_run or args.props_off):
+        log.error("Refusing to fly: the airframe constants in models/config.py are placeholders. Measure them "
+                  "and set AIRFRAME_MEASURED, or use --dry-run (no motor output) or --props-off (idle only)")
+        return 2
+    if args.props_off:
+        log.warning("PROPS OFF? The motors will spin at idle once armed. The throttle is ignored")
 
     previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, _raise_on_sigterm),
                 signal.SIGHUP: signal.signal(signal.SIGHUP, signal.SIG_IGN)}
@@ -152,8 +165,8 @@ def main(argv=None) -> int:
         telemetry = _start_telemetry(args.live)
         open_hardware(hw, args.dry_run)
         fc = FlightController(StateEstimator(hw.camera, hw.tracker), hw.rc, hw.motors,
-                              telemetry=telemetry)
-        log.info("Starting%s", " (dry run)" if args.dry_run else "")
+                              telemetry=telemetry, ground_only=args.props_off)
+        log.info("Starting%s", " (dry run)" if args.dry_run else " (props off)" if args.props_off else "")
         fc.run()
         return 0
     except (KeyboardInterrupt, SystemExit) as e:

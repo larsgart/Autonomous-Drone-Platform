@@ -86,6 +86,10 @@ STICK_SIGN_YAW = +1       # CH4 high = stick right (yaw right = clockwise from a
 # Airframe (placeholders: measure before flight)
 # --------------------------------------------------------------------------
 
+# True once mass, inertia, arm length, hover throttle and thrust slope below are
+# measured on the real drone. Until then drone.py does not fly: see README.md.
+AIRFRAME_MEASURED = False
+
 MASS = 0.5          # kg, weigh the airframe
 I_ROLL = 0.005      # kg m^2 about body Z (roll axis)
 I_PITCH = 0.005     # kg m^2 about body X (pitch axis)
@@ -331,6 +335,11 @@ def hardware_checks() -> list[HardwareCheck]:
             f"FLY: set the failsafe of CH{CH_ARM + 1} to switch-off, which makes it (b). "
             f"Write down which it is."),
         HardwareCheck(
+            "hardware watchdog of the ESC bridge", "125 ms", "drone.py --props-off",
+            "PROPS OFF, battery connected. Arm and let the motors idle for 10 minutes. They must "
+            "never stop, and the log must not say 'motor bridge reports disarmed'. Raise the "
+            "throttle for a moment: the motors must stay at idle."),
+        HardwareCheck(
             "LANDING_SINK_RATE and the landing without RC", LANDING_SINK_RATE, "drone.py --dry-run",
             f"PROPS OFF, no motor output; needs result (a) above. Arm, throttle above centre, "
             f"lift the drone about 1 m by hand and lower it slowly while the transmitter is turned off: the "
@@ -344,6 +353,10 @@ def hardware_checks() -> list[HardwareCheck]:
             f"lost: descending blind', without 'No usable acceleration' before it. Uncover them: "
             f"it must keep descending. Switch off: it must disarm. This checks the logic only. The "
             f"sink rate can only be judged in tethered flight, after the airframe is measured."),
+        HardwareCheck(
+            "AIRFRAME_MEASURED", AIRFRAME_MEASURED, "scales, bench",
+            "Measure mass, inertia, arm length, hover throttle and thrust slope, enter them, rerun "
+            "tools/check_lqr.py and the tests, then set this to True. drone.py refuses to fly before."),
     ]
 
 

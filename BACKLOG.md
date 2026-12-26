@@ -18,7 +18,7 @@ Rules that apply to every item:
 
 Start with the bench procedure in README.md. It needs firmware 1.4: scope all
 four motor pulses at equal speeds, and check that the hardware watchdog never
-resets the XIAO in normal use. Before any untethered flight, do everything
+resets the XIAO in normal use (`drone.py --props-off`). Before any untethered flight, do everything
 under "Before the first flight" and then a tethered test of the blind descent
 (item 8).
 
@@ -48,9 +48,7 @@ with 60 ms lag and a 40 ms hold (linear estimates).
 Weigh the drone, then measure inertia, hover throttle, thrust slope at hover
 and motor step response. Add the lag to the design model, for example as
 motor states driven by the last command, and retune against the envelope test.
-
-Until then nothing stops a real flight on the placeholders: refuse to arm,
-except in `--dry-run`, while the constants are marked as unmeasured.
+Then set `AIRFRAME_MEASURED`: until then `drone.py` refuses to fly.
 
 ## Then
 
