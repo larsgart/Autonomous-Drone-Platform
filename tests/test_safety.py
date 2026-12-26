@@ -12,7 +12,7 @@ import drone
 from models import config
 from models.flight_controller import NullMotorOutput, Phase
 from models.lqr import Command
-from tests.harness import FakeMotors, FakeRC, Flight
+from tests.harness import FakeMotors, FakeRC, Flight, hovering
 
 
 def test_arming_needs_switch_flip_with_low_throttle():
@@ -43,9 +43,8 @@ def test_switch_on_when_rc_first_appears_does_not_arm():
 
 def test_rc_recovering_with_switch_on_does_not_rearm():
     """After a failsafe disarm, RC coming back with the switch still on (and
-    throttle low, e.g. after a crash) must not spin the motors up again."""
-    f = Flight()
-    f.take_off()
+    throttle low) must not spin the motors up again."""
+    f = in_phase(Phase.IDLE)
     f.rc.alive = False
     f.run(config.RC_TIMEOUT_S + 0.1)
     assert f.fc.phase is Phase.DISARMED
@@ -94,36 +93,29 @@ def test_arming_holds_zero_then_idles_and_never_jumps_to_hover():
 
 
 def test_switch_off_disarms_immediately():
-    f = Flight()
-    f.take_off()
+    f = hovering()
     f.rc.set(arm=False)
     f.fc.step()
     assert f.fc.phase is Phase.DISARMED
     assert f.motors.calls[-1] == "disarm" and not f.motors.armed
 
 
-def test_stale_rc_disarms_after_timeout_but_not_before():
-    f = Flight()
-    f.take_off()
+@pytest.mark.parametrize("phase,after", [
+    (Phase.SETTLING, Phase.DISARMED), (Phase.IDLE, Phase.DISARMED), (Phase.FLYING, Phase.LANDING)])
+def test_stale_rc_ends_the_phase_after_the_timeout_but_not_before(phase, after):
+    f = in_phase(phase)
     f.rc.alive = False
     f.run(config.RC_TIMEOUT_S - 0.05)
-    assert f.fc.phase is Phase.FLYING
+    assert f.fc.phase is phase
     f.run(0.1)
-    assert f.fc.phase is Phase.DISARMED
+    assert f.fc.phase is after
 
 
 @pytest.mark.parametrize("phase", [Phase.SETTLING, Phase.IDLE, Phase.FLYING])
 def test_camera_and_rc_stall_within_timeout_still_commands_every_tick(phase):
     """The MCU disarms itself after 250 ms without a command, so stalls
     shorter than the stale timeouts must not skip ticks."""
-    f = Flight()
-    if phase is Phase.FLYING:
-        f.take_off()
-    elif phase is Phase.IDLE:
-        f.arm()
-    else:
-        f.flip_arm_switch()
-    assert f.fc.phase is phase
+    f = in_phase(phase)
     f.source.alive = False                       # no new camera poses
     f.rc.alive = False                           # no new RC frames
     before = f.motors.commands
@@ -142,8 +134,7 @@ def test_stale_pose_disarms_on_the_ground(phase):
 
 
 def test_missing_imu_reuses_last_sample_briefly_then_disarms():
-    f = Flight()
-    f.take_off()
+    f = hovering()
     real_read = f.source.read
     f.source.read = lambda: None
     f.run(config.IMU_TIMEOUT_S - 2 * f.period)
@@ -168,10 +159,10 @@ def report_attitude(f, phi_deg=0.0, theta_deg=0.0):
 
 
 def in_phase(phase):
-    f = Flight()
     if phase is Phase.FLYING:
-        f.take_off()
-    elif phase is Phase.IDLE:
+        return hovering()
+    f = Flight()
+    if phase is Phase.IDLE:
         f.arm()
     else:
         f.flip_arm_switch()
@@ -243,8 +234,7 @@ def test_arming_on_a_slope_is_refused():
 
 
 def test_non_finite_command_disarms():
-    f = Flight()
-    f.take_off()
+    f = hovering()
     f.fc.controller.compute = lambda *a: Command(np.nan, 0, 0, 0)
     f.fc.step()
     assert f.fc.phase is Phase.DISARMED
@@ -253,8 +243,7 @@ def test_non_finite_command_disarms():
 def test_one_bad_arm_status_read_does_not_disarm_in_flight():
     """Register replies carry no CRC: a single corrupted ARM_STATUS read must
     not drop a flying drone. A real bridge-side disarm reads 0 twice."""
-    f = Flight()
-    f.take_off()
+    f = hovering()
     glitches = iter([False])
     f.motors.is_armed = lambda: next(glitches, f.motors.armed)
     f.run(2 * config.BRIDGE_STATUS_PERIOD_S)

@@ -24,7 +24,7 @@ from .lqr import Command, Setpoint
 
 log = logging.getLogger(__name__)
 
-PHASES = ("disarmed", "settling", "idle", "flying", "descending")  # flight_controller.Phase values
+PHASES = ("disarmed", "settling", "idle", "flying", "descending", "landing")  # flight_controller.Phase values
 RC_CHANNELS = 14
 
 COLUMNS = (

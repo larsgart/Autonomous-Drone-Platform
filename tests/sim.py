@@ -34,6 +34,13 @@ def quat_mul(a, b):
     ])
 
 
+def cross(a, b):
+    """np.cross for two 3-vectors, about ten times faster."""
+    ax, ay, az = a
+    bx, by, bz = b
+    return np.array([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx])
+
+
 def quat_axis_angle(axis, angle):
     axis = np.asarray(axis, dtype=float)
     return np.append(axis / np.linalg.norm(axis) * math.sin(angle / 2), math.cos(angle / 2))
@@ -110,7 +117,7 @@ class QuadSim:
         thrusts = self.thrusts()
         torque = np.zeros(3)
         for r, f in zip(self.positions, thrusts):
-            torque += np.cross(r, [0.0, f, 0.0])
+            torque += cross(r, (0.0, f, 0.0))
         torque[1] += -np.sum(self.spin * thrusts) * self.k_torque / self.k_thrust
 
         force = rotate(self.quat, [0.0, thrusts.sum(), 0.0])
@@ -129,7 +136,7 @@ class QuadSim:
             return
 
         I = self.inertia
-        self.omega += (torque - np.cross(self.omega, I * self.omega)) / I * dt
+        self.omega += (torque - cross(self.omega, I * self.omega)) / I * dt
         self.vel += acc * dt
         self.pos += self.vel * dt
         self.quat = quat_mul(self.quat, quat_axis_angle(self.omega, np.linalg.norm(self.omega) * dt)

@@ -88,8 +88,9 @@ class Recorder:
     def _sample(self) -> None:
         f, sim = self.flight, self.flight.sim
         # The sticks command a velocity only once the loop is closed.
-        flying = f.fc.phase is Phase.FLYING
-        sp = sticks_to_setpoint(f.rc.channels) if flying else Setpoint()
+        flying = f.fc.phase in (Phase.FLYING, Phase.LANDING)
+        sp = f.fc._setpoint if f.fc.phase is Phase.LANDING else \
+            sticks_to_setpoint(f.rc.channels) if flying else Setpoint()
         est = f.source.pose[0] if f.source.pose is not None else np.zeros(3)
         phi, theta, _ = attitude(sim.quat)
         want_phi, want_theta = f.fc.controller.tilt_setpoints(est, sp) if flying else f.fc._want_tilt
@@ -301,6 +302,16 @@ def fly_vision_loss() -> Recorder:
     return rec
 
 
+def fly_rc_loss() -> Recorder:
+    rec = hovering(altitude=2.0)
+    rec.run(1.5, pitch=0.6, throttle=0.6)
+    rec.mark("Transmitter fails, sticks forward and up")
+    rec.flight.rc.alive = False
+    rec.run(20.0, until_ground=True)
+    rec.run(3.0)
+    return rec
+
+
 def fly_flip() -> Recorder:
     rec = hovering(altitude=3.0)
     rec.run(1.0)
@@ -374,6 +385,9 @@ SCENARIOS = {
                             "It levels and sinks at a rate controlled with the IMU instead of falling. It cannot sense the "
                             "ground: the pilot switches off.",
                             fly_vision_loss),
+    "rc-loss": Scenario("RC lost",
+                        "With the camera still working it brakes, lands by itself and stops the motors at touchdown.",
+                        fly_rc_loss),
     "flip": Scenario("Knocked upside down",
                      "The tilt cutoff disarms it in the air before it can right itself, so it falls.", fly_flip),
     "stuck": Scenario("Stuck upside down",

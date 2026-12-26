@@ -164,6 +164,18 @@ DESCENT_MAX_S = 16.0                # ...but never later than this
 HOVER_OBSERVER_TIME_S = 0.5         # how fast the hover thrust estimate follows in flight
 HOVER_OBSERVER_START_S = 0.15       # and just after takeoff, when HOVER_THROTTLE may be far off
 
+# Landing by itself after RC is lost in flight, with the camera still working.
+LANDING_SINK_RATE = 0.5             # m/s
+# It is down once both hold for LANDED_S: hardly any climb rate, and a thrust
+# that could not hold the drone up. In the air such a thrust means falling.
+LANDED_CLIMB_RATE = 0.2             # m/s, up or down
+LANDED_THRUST = 0.5                 # fraction of the hover thrust
+LANDED_S = 0.3
+# If touchdown goes unnoticed the motors stop after this many times the time to
+# the takeoff level, plus a fixed time for ground that is lower.
+LANDING_TIME_MARGIN = 2.0
+LANDING_EXTRA_S = 10.0
+
 # --------------------------------------------------------------------------
 # Timing
 # --------------------------------------------------------------------------
@@ -171,7 +183,7 @@ HOVER_OBSERVER_START_S = 0.15       # and just after takeoff, when HOVER_THROTTL
 CONTROL_RATE_HZ = 200.0             # fixed-rate inner loop (IMU-driven)
 # Stale inputs within the timeouts below reuse the last good value (a motor
 # command still goes out every armed tick); past them the loop disarms.
-RC_TIMEOUT_S = 0.5                  # no valid iBUS frame for this long -> disarm
+RC_TIMEOUT_S = 0.5                  # no valid iBUS frame for this long -> land; disarm on the ground
 POSE_TIMEOUT_S = 0.25               # no camera pose for this long -> blind descent; disarm on the ground
 POSE_HOLD_S = 0.05                  # ...and for this long: hold hover thrust, no climb control on an old velocity
 POSE_RETRY_S = 0.01                 # pose thread pause after a failed or invalid grab
@@ -302,11 +314,21 @@ def hardware_checks() -> list[HardwareCheck]:
             f"Arm switch on: CH{CH_ARM + 1} > {ARM_SWITCH_ON_US} us; off: well below."),
         HardwareCheck(
             "RC link loss (receiver failsafe)", f"RC_TIMEOUT_S = {RC_TIMEOUT_S}", ZED_TOOL,
-            f"Arm switch on, then turn the transmitter off. Many FlySky receivers keep sending "
-            f"valid iBUS frames after link loss (last or failsafe values), which the loop cannot "
-            f"tell from a live link: rc_age must grow past {RC_TIMEOUT_S} s, or CH{CH_ARM + 1} must "
-            f"drop below {ARM_SWITCH_ON_US} us. Otherwise set the transmitter's failsafe for "
-            f"CH{CH_ARM + 1} to the switch-off position (a disarm: the drone drops) and repeat."),
+            f"Arm switch on, then turn the transmitter off and watch rc_age and CH{CH_ARM + 1}. "
+            f"(a) rc_age grows past {RC_TIMEOUT_S} s: the drone lands by itself. Best: set the "
+            f"receiver to send nothing without a link, if it can. "
+            f"(b) Frames go on and CH{CH_ARM + 1} drops below {ARM_SWITCH_ON_US} us: this looks like the "
+            f"pilot switching off, so the drone DROPS. Second best. "
+            f"(c) Frames go on and CH{CH_ARM + 1} stays on: the drone flies on with those sticks. DO NOT "
+            f"FLY: set the failsafe of CH{CH_ARM + 1} to switch-off, which makes it (b). "
+            f"Write down which it is."),
+        HardwareCheck(
+            "LANDING_SINK_RATE and the landing without RC", LANDING_SINK_RATE, "drone.py --dry-run",
+            f"PROPS OFF, no motor output; needs result (a) above. Arm, throttle above centre, "
+            f"lift the drone about 1 m by hand and lower it slowly while the transmitter is turned off: the "
+            f"log must say 'RC lost: landing by itself', and 'Disarmed: landed without RC' some "
+            f"seconds after it stands still. Turn the transmitter on with the switch still on: it must "
+            f"stay disarmed until the switch goes off and on. This checks the logic only."),
         HardwareCheck(
             "DESCENT_SINK_RATE and the blind descent", DESCENT_SINK_RATE, "drone.py --dry-run",
             f"PROPS OFF, no motor output. Arm, throttle above centre, lift the drone more than "

@@ -77,6 +77,14 @@ def test_vision_loss_scenario_descends_level_and_lands_slower_than_a_fall():
     assert column(r, "y")[-1] == 0.0
 
 
+def test_rc_loss_scenario_brakes_lands_softly_and_stops_the_motors():
+    r = sim_viewer.record("rc-loss")
+    labels = [e["label"] for e in r["events"]]
+    assert labels[1] == "Landing" and labels[2].startswith("Touches down") and labels[3:] == ["Disarmed"]
+    assert np.hypot(column(r, "v_fwd"), column(r, "v_right"))[-1] < 0.05
+    assert column(r, "sp_up")[column(r, "phase") == "landing"].max() == -config.LANDING_SINK_RATE
+
+
 def test_flip_scenario_is_cut_off_and_falls():
     r = sim_viewer.record("flip")
     labels = [e["label"] for e in r["events"]]

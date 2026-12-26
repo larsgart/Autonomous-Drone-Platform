@@ -109,6 +109,7 @@ def throttle_us(channels) -> float:
     return oriented_us(channels, config.CH_THROTTLE, config.STICK_SIGN_THROTTLE)
 
 
+CENTRED_STICKS = (config.RC_CENTER_US,) * 5  # what flies the drone once RC is lost; no arm switch
 NO_COMMAND = Command(0.0, 0.0, 0.0, 0.0)
 
 
@@ -118,6 +119,7 @@ class Phase(enum.Enum):
     IDLE = "idle"        # armed on the ground, motors at MOTOR_IDLE
     FLYING = "flying"    # closed loop
     DESCENDING = "descending"  # camera lost: level and sink on the IMU, no way back to FLYING
+    LANDING = "landing"  # RC lost: sinks with the camera and stops at touchdown, no way back to FLYING
 
 
 class FlightController:
@@ -144,6 +146,11 @@ class FlightController:
         self._bridge_failing_since: float | None = None
         self._descent_ends = float("-inf")
         self._tracking_back = False  # reported once per descent
+        self._pilot_lost = False  # RC was lost in flight: the sticks are ignored until disarmed
+        self._rc_back = False     # reported once per landing
+        self._landing_ends = float("-inf")
+        self._landing_hover = config.HOVER_THROTTLE
+        self._landed_s = 0.0      # for how long it has looked landed
         self._clear_command()
 
     def step(self) -> None:
@@ -172,22 +179,31 @@ class FlightController:
         state = self._state  # a late IMU sample reuses the last one, within IMU_TIMEOUT_S
         imu_ok = state is not None and now - self._state_time <= config.IMU_TIMEOUT_S
         pose_ok = imu_ok and now - state.pose_time <= config.POSE_TIMEOUT_S
-        airborne = self.phase in (Phase.FLYING, Phase.DESCENDING)
+        airborne = self.phase in (Phase.FLYING, Phase.DESCENDING, Phase.LANDING)
         switch_on = rc_ok and ch[config.CH_ARM] > config.ARM_SWITCH_ON_US
         switch_flipped_on = switch_on and not self._switch_was_on
         # Without RC the switch position is unknown: treat it as on, so arming
         # needs the switch to be seen off once RC is back (boot, or a failsafe).
         self._switch_was_on = switch_on or not rc_ok
 
-        if self.phase is not Phase.DISARMED and not (rc_ok and imu_ok and switch_on and (pose_ok or airborne)):
-            self._disarm("RC lost" if not rc_ok else "IMU lost" if not imu_ok
+        if airborne and not rc_ok:
+            self._pilot_lost = True
+        if self.phase is not Phase.DISARMED and not (imu_ok and (switch_on or not rc_ok)
+                                                     and (airborne or rc_ok and pose_ok)):
+            self._disarm("IMU lost" if not imu_ok else "RC lost" if not rc_ok
                          else "arm switch off" if not switch_on else "camera pose lost")
         elif self.phase is not Phase.DISARMED and self._tilted_samples >= config.TILT_CUTOFF_SAMPLES:
             self._disarm(f"tilted {math.degrees(state.tilt):.0f} deg")
-        elif self.phase is Phase.FLYING and not pose_ok:
+        elif self.phase in (Phase.FLYING, Phase.LANDING) and not pose_ok:
             self._start_descent(now)
+        elif self.phase is Phase.FLYING and not rc_ok:
+            self._start_landing(now)
         elif self.phase is Phase.DESCENDING and now >= self._descent_ends:
             self._disarm("end of the blind descent")
+        elif self.phase is Phase.LANDING and self._landed_s >= config.LANDED_S:
+            self._disarm("landed without RC")
+        elif self.phase is Phase.LANDING and now >= self._landing_ends:
+            self._disarm("end of the landing without RC, touchdown not noticed")
         elif self.phase is Phase.DISARMED and switch_flipped_on:
             if not pose_ok:
                 self._refuse_arming("no state estimate")
@@ -222,10 +238,17 @@ class FlightController:
             self.descent.reset()
             self.phase = Phase.FLYING
 
+        if self._pilot_lost:
+            ch = CENTRED_STICKS
+            if rc_ok and not self._rc_back:
+                self._rc_back = True
+                self._report(now, "RC is back; still landing. Switch off to cut the motors")
         if self.phase is Phase.DESCENDING:
             setpoint, want_tilt, cmd = self._descend(state, ch, pose_ok, dt)
         else:
             setpoint = sticks_to_setpoint(ch)
+            if self.phase is Phase.LANDING:
+                setpoint = Setpoint(v_up=-config.LANDING_SINK_RATE)
             cmd = self.controller.compute(state, setpoint, dt)
             want_tilt = self.controller.tilt_setpoints(state.v_heading, setpoint)
             if now - state.pose_time > config.POSE_HOLD_S:
@@ -235,7 +258,9 @@ class FlightController:
         if not np.all(np.isfinite([cmd.collective, cmd.roll, cmd.pitch, cmd.yaw])):
             self._disarm(f"non-finite command {cmd}")
             return
-        if self.phase is Phase.FLYING:
+        if self.phase is Phase.LANDING:
+            self._watch_for_touchdown(now, state, cmd.collective, dt)
+        if self.phase is not Phase.DESCENDING:
             self.descent.observe(state, cmd.collective, self.controller.tilt_trim, dt)
         self._setpoint, self._want_tilt, self._command = setpoint, want_tilt, cmd
         self._output(mix(cmd.collective, cmd.roll, cmd.pitch, cmd.yaw))
@@ -261,9 +286,7 @@ class FlightController:
             self._disarm("camera pose lost near the ground")
             return
         limit = self.descent.start()
-        message = f"Camera pose lost: descending blind, motors stop in {limit:.1f} s"
-        log.warning(message)
-        self.telemetry.event(now, message)
+        self._report(now, f"Camera pose lost: descending blind, motors stop in {limit:.1f} s")
         self._descent_ends = now + limit
         self._tracking_back = False
         self.phase = Phase.DESCENDING
@@ -272,13 +295,36 @@ class FlightController:
         """Of `state` only the IMU part is current: velocity must not be used."""
         if pose_ok and not self._tracking_back:
             self._tracking_back = True
-            log.warning("Camera pose is back; still landing")
-            self.telemetry.event(self.clock(), "Camera pose is back; still landing")
+            self._report(self.clock(), "Camera pose is back; still landing")
         setpoint = Setpoint(r=sticks_to_setpoint(ch).r)
         tilt = self.descent.tilt_setpoints(stick(ch, config.CH_ROLL, config.STICK_SIGN_ROLL),
                                            stick(ch, config.CH_PITCH, config.STICK_SIGN_PITCH))
         return setpoint, tilt, Command(self.descent.sink(state, dt),
                                        *self.controller.attitude_command(state, tilt, setpoint.r))
+
+    def _start_landing(self, now: float) -> None:
+        # A climb is braked within its height gain; the margin covers that.
+        limit = (config.LANDING_TIME_MARGIN * max(self.descent.height, 0.0) / config.LANDING_SINK_RATE
+                 + config.LANDING_EXTRA_S)
+        self._report(now, f"RC lost: landing by itself, motors stop at touchdown or in {limit:.0f} s")
+        self._landing_ends = now + limit
+        # Kept from now: on the ground the estimate would follow the thrust down.
+        self._landing_hover = self.descent.hover
+        self._landed_s = 0.0
+        self.phase = Phase.LANDING
+
+    def _watch_for_touchdown(self, now: float, state: State, collective: float, dt: float) -> None:
+        thrust = collective * math.cos(state.tilt)
+        # Motors at idle count as well: the hover estimate is worthless if
+        # the drone stood on the ground when RC was lost.
+        resting = (now - state.pose_time <= config.POSE_HOLD_S
+                   and abs(state.v_heading[1]) < config.LANDED_CLIMB_RATE
+                   and (thrust < config.LANDED_THRUST * self._landing_hover or collective <= config.MOTOR_IDLE))
+        self._landed_s = self._landed_s + dt if resting else 0.0
+
+    def _report(self, now: float, message: str) -> None:
+        log.warning(message)
+        self.telemetry.event(now, message)
 
     def _output(self, speeds) -> None:
         self.speeds = list(speeds)
@@ -336,5 +382,6 @@ class FlightController:
         self.motors.disarm()
         self.controller.reset()
         self.descent.reset()
+        self._pilot_lost = self._rc_back = False
         self.speeds = [0.0] * 4
         self.phase = Phase.DISARMED

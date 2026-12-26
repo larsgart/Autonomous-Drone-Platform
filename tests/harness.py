@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import copy
+from functools import lru_cache
+
 import numpy as np
 
 from models import config
@@ -183,3 +186,15 @@ class Flight:
             self.run(0.05)
         self.run(2.0, throttle=0.0)
         assert self.fc.phase is Phase.FLYING
+
+
+@lru_cache(maxsize=None)
+def _hovering(altitude: float) -> Flight:
+    flight = Flight()
+    flight.take_off(altitude)
+    return flight
+
+
+def hovering(altitude=1.5) -> Flight:
+    """A default Flight after take_off(altitude), flown once and then copied."""
+    return copy.deepcopy(_hovering(altitude))

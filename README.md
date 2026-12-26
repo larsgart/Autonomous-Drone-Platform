@@ -147,8 +147,7 @@ uv run python drone.py
   the heading frame; centred sticks hold velocity, not position.
   - CH1 roll: right/left speed. CH2 pitch: forward/back speed.
   - CH3 throttle: climb rate. CH4 yaw: yaw rate, stick right = clockwise.
-- Disarm (the drone drops if airborne): switch off, no iBUS frame for
-  `RC_TIMEOUT_S`, stale IMU, camera lost near the ground, tilt beyond `TILT_CUTOFF`
+- Disarm (the drone drops if airborne): switch off, stale IMU, camera lost near the ground, tilt beyond `TILT_CUTOFF`
   for `TILT_CUTOFF_SAMPLES` IMU samples in a row, non-finite controller output, the
   bridge reporting itself disarmed, or any exception in the loop. Re-arm by
   switching off and on again.
@@ -159,7 +158,17 @@ uv run python drone.py
   now tilt it directly, up to `DESCENT_MAX_TILT`, and it keeps the speed it
   had: brake with them. The throttle stick does nothing. **Switch off at
   touchdown**: the motors otherwise run on for seconds.
-- No landing detection: switch off after touchdown.
+- RC lost in flight (no iBUS frame for `RC_TIMEOUT_S`): the drone brakes, sinks
+  at `LANDING_SINK_RATE` with the camera and stops the motors 1 to 3 s after
+  touchdown (simulator). RC coming back does not give control back: switch off
+  and on again once it is down. Switching off in the air cuts the motors. On
+  the ground RC loss disarms at once. If the camera is lost too, it sinks
+  blind with centred sticks.
+- What the receiver does without a link decides whether that works (bench step
+  4). If it stops sending, the drone lands. If it sends CH5 off, that looks
+  like the pilot switching off and the drone drops. If it keeps CH5 on, the
+  drone flies on with those sticks: do not fly with that setting.
+- No landing detection in normal flight: switch off after touchdown.
 - Losing the SSH session does not stop the flight. Land with the RC, then end
   the program with `pkill -f drone.py`.
 - Warnings go to the console, the full log to `Logs/`. Every run also writes
@@ -188,9 +197,9 @@ hardware-dependent each have a bench check; changing one means rerunning it.
 - The blind descent after losing the camera is tested in simulation only, and
   its sink rate depends on the ZED's accelerometer. Try it tethered before
   any untethered flight.
-- RC loss is detected only if the receiver stops sending iBUS frames or drops
-  CH5. Many FlySky receivers keep sending; set the receiver failsafe (bench
-  step 4).
+- The drone lands by itself on RC loss only if the receiver stops sending iBUS
+  frames. Many FlySky receivers keep sending; with CH5 off in their failsafe the
+  drone drops (bench step 4). The landing is tested in simulation only.
 - Firmware 1.4 builds but has not been flashed, and `drone.py` refuses anything
   older: flash it first. Two parts need a check on the board, props off: all
   four motor pulses with a scope at equal speeds (up to 1.3 only motor 1's

@@ -70,7 +70,7 @@ Phases: `DISARMED` -> `SETTLING` (zero throttle for `ESC_ARM_SETTLE_S`; the
 ESCs get no pulses while disarmed and must see zero first) -> `IDLE` (motors
 at `MOTOR_IDLE`) -> `FLYING` (closed loop, entered above
 `THROTTLE_TAKEOFF_US`) -> `DESCENDING` (only if the camera is lost, no way
-back to `FLYING`). Every phase can go to `DISARMED`.
+back to `FLYING`) or `LANDING` (RC lost, no way back either). Every phase can go to `DISARMED`.
 
 - Arming needs a fresh off-to-on flip of the arm switch, throttle below
   `THROTTLE_LOW_US`, a valid state estimate and total tilt of at most
@@ -78,7 +78,8 @@ back to `FLYING`). Every phase can go to `DISARMED`.
   counts as on, so a switch on at boot or after an RC failsafe must be seen
   off first. If `EscBridge.arm()` does not read back armed, the loop logs it,
   sends a disarm and stays `DISARMED`.
-- Disarm on: switch off; no valid iBUS frame for `RC_TIMEOUT_S`; no new IMU
+- Disarm on: switch off; no valid iBUS frame for `RC_TIMEOUT_S` in `SETTLING`
+  or `IDLE`; no new IMU
   sample (timestamp not advancing) for `IMU_TIMEOUT_S`; no camera pose for
   `POSE_TIMEOUT_S` in `SETTLING` or `IDLE`; total tilt above `TILT_CUTOFF` for `TILT_CUTOFF_SAMPLES`
   new IMU samples in a row (reused samples do not count); a non-finite controller output; the bridge reading
@@ -93,7 +94,18 @@ back to `FLYING`). Every phase can go to `DISARMED`.
   motors stop after `DESCENT_TIME_MARGIN` times the predicted time to the
   takeoff level, at most `DESCENT_MAX_S`. Below `DESCENT_MIN_HEIGHT` above
   takeoff it disarms instead.
-- Its sink rate follows `DESCENT_SINK_RATE`, growing by `DESCENT_SINK_GROWTH`,
+- RC loss in `FLYING` starts `LANDING`: the normal controller with centred
+  sticks and `LANDING_SINK_RATE`. Touchdown is only looked for in this phase:
+  for `LANDED_S` a climb rate near zero together with a thrust below
+  `LANDED_THRUST` of hover, which in the air would mean falling. The backstop is
+  a time limit from the height above takeoff. Losing the camera then starts the
+  blind descent, and RC loss during a blind descent does not end it. Once RC was
+  lost in flight the sticks are ignored until disarmed, even if it returns; the
+  arm switch is not: seen off, it disarms at once.
+- The loop only sees RC loss if iBUS frames stop. Failsafe frames with CH5 off
+  are a pilot switching off (the drone drops), and frames with CH5 on are a live
+  link (it flies on). Telling them apart needs to know the receiver.
+- The blind descent's sink rate follows `DESCENT_SINK_RATE`, growing by `DESCENT_SINK_GROWTH`,
   on the integral of the IMU's vertical acceleration (`State.a_up`). While
   `FLYING` an observer keeps that integral and the accelerometer bias in line
   with the camera's climb rate. The growth is there because the integral
@@ -179,7 +191,7 @@ Control:
   every yaw: in the simulator a half turn in 3 m/s wind drifts at up to about
   0.3 m/s and settles within about 5 s. It cannot see a biased velocity
   estimate.
-- No position hold and no landing detection. After a landing without a disarm
+- No position hold, and no landing detection except after RC loss. After a landing without a disarm
   the tilt trim can wind up, to `MAX_TILT_TRIM` at most, while the sticks are
   off centre.
 - The tilt cutoff also drops a drone that is knocked over in the air and could
@@ -187,6 +199,14 @@ Control:
   65 deg for about 0.19 s and costs about 1 m of height;
   `TILT_CUTOFF_SAMPLES` is deliberately shorter, to stop the props soon after a
   crash.
+- The landing after RC loss, *simulated* with 240 random losses, vertical gusts
+  up to 4 m/s, camera delay up to 100 ms and mismatched thrust, touched down at
+  0.5 m/s on average and 2.0 at worst, without a false touchdown. The motors ran
+  on for 1 to 3 s in calm air and up to 8 s in gusts. One flight never came down
+  and was dropped from 2.3 m by the time limit: with 2.5 times the modelled
+  thrust response, 60 ms motor lag and 100 ms camera delay the climb loop itself
+  oscillates by 1.5 m/s, which normal flight would show too. It lands wherever
+  it is: it does not avoid obstacles or return.
 - The blind descent cannot see the ground. In the simulator, with assumed
   sensor errors (camera velocity noise 0.05 m/s, 2 deg attitude error,
   accelerometer bias 0.2 m/s^2, noise, vibration), it lands at about 1.1 / 1.5

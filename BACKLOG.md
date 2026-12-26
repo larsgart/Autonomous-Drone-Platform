@@ -47,18 +47,6 @@ motor states driven by the last command, and retune against the envelope test.
 Until then nothing stops a real flight on the placeholders: refuse to arm,
 except in `--dry-run`, while the constants are marked as unmeasured.
 
-### 13. Losing RC in flight drops the drone
-
-**Problem.** `RC_TIMEOUT_S` (0.5 s) without RC disarms in every phase, so the
-drone falls even while the camera and the control loop work (reproduced).
-
-**Change.** In `FLYING`, land with the camera instead: sticks centred, fixed
-sink rate. Losing the camera as well starts the blind descent. Below a small
-height, disarm. Ask Lars for the sink rate and whether the pilot gets control
-back when RC returns. A receiver that sends its failsafe values looks like a
-live link: with CH5 set to off, as the bench checklist asks, it would still
-disarm, so the receiver's setting and that check must change with this.
-
 ### 16. Control loop timing
 
 **Problem.** An IMU sample older than `IMU_TIMEOUT_S` (50 ms) cuts the motors,
@@ -110,8 +98,9 @@ clip it.
 **Problem.** After touchdown the motors run until the pilot switches off, and
 the tilt trim can wind up. See also item 8.
 
-**Change.** Detect touchdown from low thrust, no climb rate and throttle down
-for a while, then go back to `IDLE`. It must not trigger in a descent.
+**Change.** `LANDING` already detects it from low thrust and no climb rate after
+RC loss. Do the same in `FLYING` while the throttle is down, then go back to
+`IDLE`. It must not trigger in a descent.
 
 ### 4. Faster motor PWM (only if the ESCs accept it)
 

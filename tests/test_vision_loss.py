@@ -10,14 +10,17 @@ from models import config
 from models.estimator import State
 from models.flight_controller import Phase
 from models.vision_loss import VisionLossDescent
-from tests.harness import Flight
+from tests.harness import Flight, hovering
 from tests.sim import QuadSim, quat_axis_angle
 
 
 def descending(altitude=3.0, sim=None, before_loss=(), telemetry=None, flight=None) -> Flight:
     """`before_loss`: (seconds, sticks) legs flown after the hover, right up to the loss."""
-    f = flight or Flight(sim, telemetry=telemetry)
-    f.take_off(altitude, timeout=60.0)
+    if flight or sim or telemetry:
+        f = flight or Flight(sim, telemetry=telemetry)
+        f.take_off(altitude, timeout=60.0)
+    else:
+        f = hovering(altitude)
     f.run(3.0)
     for seconds, sticks in before_loss:
         f.run(seconds, **sticks)
@@ -53,8 +56,7 @@ class Events:
 # ------------------------------------------------------------ entry and exit
 
 def test_descent_starts_at_the_pose_timeout_and_not_before():
-    f = Flight()
-    f.take_off()
+    f = hovering()
     f.source.alive = False
     f.run(config.POSE_TIMEOUT_S - 0.05)
     assert f.fc.phase is Phase.FLYING
@@ -82,15 +84,12 @@ def test_returning_poses_do_not_end_the_descent():
     assert events.labels.count("Camera pose is back; still landing") == 1
 
 
-@pytest.mark.parametrize("cause", ["switch", "rc", "imu", "tilt", "non-finite", "bridge"])
+@pytest.mark.parametrize("cause", ["switch", "imu", "tilt", "non-finite", "bridge"])
 def test_every_other_failsafe_still_disarms_at_once(cause):
     f = descending()
     delay = f.period
     if cause == "switch":
         f.rc.set(arm=False)
-    elif cause == "rc":
-        f.rc.alive = False
-        delay = config.RC_TIMEOUT_S + 2 * f.period
     elif cause == "imu":
         f.source.read = lambda: None
         delay = config.IMU_TIMEOUT_S + 2 * f.period
